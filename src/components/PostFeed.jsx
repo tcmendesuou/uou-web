@@ -7,9 +7,10 @@ import { db, auth } from '../firebase';
 import { usePostLike, postLink } from '../lib/postActions';
 import CommentsPanel from './CommentsPanel';
 import MusicChip from './MusicChip';
+import ReportModal from './ReportModal';
 import { useMusicPreview } from '../lib/music';
 import {
-  Heart, MessageCircle, Send, Lock, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Radio, Users, CalendarClock,
+  Heart, MessageCircle, Send, Flag, Lock, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Radio, Users, CalendarClock,
 } from 'lucide-react';
 
 // ✅ Mesma lógica de data relativa do HomeScreen.js do App
@@ -392,6 +393,7 @@ function PostCard({ post, active = true, following }) {
   const musicPreview = useMusicPreview(post.id, isVideo ? null : post.music?.previewUrl);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const copyLink = async () => {
     const link = postLink(post.id);
     try { await navigator.clipboard.writeText(link); }
@@ -478,6 +480,11 @@ function PostCard({ post, active = true, following }) {
           <Send size={28} color="#fff" />
           {copied && <span style={styles.copiedTip}>Link copiado!</span>}
         </div>
+        {post.userId !== auth.currentUser?.uid && (
+          <div style={styles.actionButton} onClick={() => setReportOpen(true)} role="button" aria-label="Denunciar publicação">
+            <Flag size={26} color="#fff" />
+          </div>
+        )}
         <img
           src="/donor-button.png"
           alt="Apoiar com doação"
@@ -496,6 +503,9 @@ function PostCard({ post, active = true, following }) {
         {!locked && post.caption && <p style={styles.caption}>{post.caption}</p>}
       </div>
       {commentsOpen && <CommentsPanel post={post} onClose={() => setCommentsOpen(false)} />}
+      {post.userId !== auth.currentUser?.uid && (
+        <ReportModal visible={reportOpen} onClose={() => setReportOpen(false)} target={{ type: 'post', id: post.id, ownerId: post.userId }} />
+      )}
     </div>
   );
 }

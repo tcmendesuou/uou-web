@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import { StreamVideo, StreamCall } from '@stream-io/video-react-sdk';
-import { ArrowLeft, Lock, CalendarClock, RadioTower } from 'lucide-react';
+import { ArrowLeft, Lock, CalendarClock, RadioTower, Flag } from 'lucide-react';
 import { db, auth } from '../firebase';
 import { useLiveSession } from '../lib/stream';
 import { useLiveDoc, useLiveMessages, usePrizeClock, useRemainingSeconds } from '../lib/liveHooks';
@@ -14,6 +14,7 @@ import {
 import { LiveStage } from '../components/LiveStage';
 import { GuestViewerBar } from '../components/LiveGuests';
 import LiveChat from '../components/LiveChat';
+import ReportModal from '../components/ReportModal';
 import { LiveTopBar, LiveInfo, DrawCountdown, WinnerCard } from '../components/LiveOverlays';
 
 export default function LiveViewer() {
@@ -28,6 +29,7 @@ export default function LiveViewer() {
   const [access, setAccess] = useState('checking'); // checking | free | preview | paywall | paid | error
   const [previewLeft, setPreviewLeft] = useState(PREVIEW_SECONDS);
   const [paying, setPaying] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [payError, setPayError] = useState('');
   const [insufficient, setInsufficient] = useState(null);
   const [accessAttempt, setAccessAttempt] = useState(0);
@@ -220,6 +222,9 @@ export default function LiveViewer() {
           <div style={{ flex: 1 }}>
             <LiveTopBar remainingSeconds={remaining} viewers={live.viewers} />
           </div>
+          <button type="button" style={styles.back} onClick={() => setReportOpen(true)} aria-label="Denunciar live" title="Denunciar live">
+            <Flag size={18} />
+          </button>
         </div>
 
         <div style={styles.stageBox}>
@@ -252,6 +257,8 @@ export default function LiveViewer() {
 
         <LiveInfo live={live} clock={clock} />
       </div>
+
+      <ReportModal visible={reportOpen} onClose={() => setReportOpen(false)} target={{ type: 'live', id: liveId, ownerId: live.userId }} />
 
       <div style={styles.chatCol}>
         <LiveChat liveId={liveId} userName={me.name} messages={messages} disabled={live.commentsEnabled === false} />
