@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useOutletContext } from 'react-router-dom';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from './firebase';
@@ -26,6 +26,13 @@ const PostPublico = lazy(() => import('./pages/PostPublico'));
 const ExcluirConta = lazy(() => import('./pages/ExcluirConta'));
 const SegurancaInfantil = lazy(() => import('./pages/SegurancaInfantil'));
 const EditorTeste = lazy(() => import('./pages/EditorTeste'));
+
+// Página inicial: Lives. Quem está no modo Criador continua vendo o Dashboard (Home.jsx).
+// A Home antiga segue guardada em /home, só não aparece mais no menu.
+function IndexRoute() {
+  const { isCreator } = useOutletContext();
+  return isCreator ? <Home /> : <Navigate to="/lives" replace />;
+}
 
 export default function App() {
   const [user, setUser] = useState(undefined); // undefined = carregando, null = deslogado
@@ -65,7 +72,8 @@ export default function App() {
       <Routes>
         <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
         <Route path="/" element={user ? <Layout /> : <Landing />}>
-          <Route index element={<Home />} />
+          <Route index element={<IndexRoute />} />
+          <Route path="home" element={<Home />} />
 
           {/* Modo Usuário */}
           <Route path="lives" element={<Lives />} />

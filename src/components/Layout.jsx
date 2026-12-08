@@ -7,15 +7,15 @@ import logoUou from '../assets/logo-uou.png';
 import CompanySwitcher from './CompanySwitcher';
 import { useMyCompanies, getActiveCompanyId, setActiveCompanyId } from '../lib/companies';
 import {
-  Home, Radio, Bell, User, LogOut,
+  Radio, Bell, User, LogOut,
   LayoutDashboard, PlusCircle, Film, Wallet, MessageCircle, Building2,
   Eye, Handshake, Megaphone, Clapperboard, Store, Users, Settings,
 } from 'lucide-react';
 
 // ✅ Abas do modo Usuário comum
 const USER_MENU = [
-  { path: '/', icon: Home, label: 'Home', end: true },
   { path: '/lives', icon: Radio, label: 'Lives' },
+  { path: '/carteira', icon: Wallet, label: 'Carteira' },
   { path: '/notificacoes', icon: Bell, label: 'Notificações' },
   { path: '/perfil', icon: User, label: 'Perfil' },
 ];
@@ -25,7 +25,6 @@ const CREATOR_MENU = [
   { path: '/', icon: LayoutDashboard, label: 'Dashboard', end: true },
   { path: '/postar', icon: PlusCircle, label: 'Criar' },
   { path: '/criar', icon: Film, label: 'Editar' },
-  { path: '/carteira', icon: Wallet, label: 'Carteira' },
 ];
 
 // ✅ Menu quando está dentro do perfil de uma empresa (as abas serão definidas depois)
