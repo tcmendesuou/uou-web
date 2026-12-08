@@ -1,43 +1,48 @@
 // src/pages/Lives.jsx
-// Tela "Live" igual ao app: Ao vivo · Programação · Agenda · Seguindo
+// Página principal do UOU (foco em lives) — layout no estilo Twitch/Kick:
+//   centro: banners de indicações · lives de quem eu sigo · categorias · próximas lives
+//   direita: canais recomendados
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { collection, query, where, onSnapshot, getDocs } from 'firebase/firestore';
-import { Radio, Eye, Trophy, ImageOff, Play, CalendarClock, Check } from 'lucide-react';
+import {
+  Radio, Eye, Trophy, ImageOff, Play, CalendarClock, Check, ChevronLeft, ChevronRight,
+  Plane, UtensilsCrossed, Music, Dumbbell, Gamepad2, GraduationCap, Palette, Cpu, Sparkles, X,
+} from 'lucide-react';
 import { db, auth } from '../firebase';
 import { brl, isVideoUrl, payForLive, LIVE_CATEGORIES } from '../lib/liveLogic';
 
-const sortByDateDesc = (a, b) => (b.createdAt || '').localeCompare(a.createdAt || '');
+const sortByViewersDesc = (a, b) => (b.viewers || 0) - (a.viewers || 0);
 const sortByScheduled = (a, b) => (a.scheduledDate || '').localeCompare(b.scheduledDate || '');
-const TABS = [
-  { id: 'ao-vivo', label: 'Ao vivo' },
-  { id: 'programacao', label: 'Programação' },
-  { id: 'agenda', label: 'Agenda' },
-  { id: 'seguindo', label: 'Seguindo' },
-];
 
-const sameDay = (iso, yyyyMmDd) => {
-  if (!iso || !yyyyMmDd) return false;
-  const d = new Date(iso);
-  const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  return local === yyyyMmDd;
+const CATEGORY_STYLE = {
+  Turismo: { Icon: Plane, bg: 'linear-gradient(135deg,#0e7490,#164e63)' },
+  Culinária: { Icon: UtensilsCrossed, bg: 'linear-gradient(135deg,#c2410c,#7c2d12)' },
+  Música: { Icon: Music, bg: 'linear-gradient(135deg,#a21caf,#581c87)' },
+  Esportes: { Icon: Dumbbell, bg: 'linear-gradient(135deg,#15803d,#14532d)' },
+  Games: { Icon: Gamepad2, bg: 'linear-gradient(135deg,#6d28d9,#3b0764)' },
+  Educação: { Icon: GraduationCap, bg: 'linear-gradient(135deg,#1d4ed8,#1e3a8a)' },
+  Arte: { Icon: Palette, bg: 'linear-gradient(135deg,#be185d,#831843)' },
+  Tecnologia: { Icon: Cpu, bg: 'linear-gradient(135deg,#334155,#0f172a)' },
+  Outros: { Icon: Sparkles, bg: 'linear-gradient(135deg,#52525b,#27272a)' },
 };
+
+const fmtWhen = (iso) =>
+  iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 
 export default function Lives() {
   const navigate = useNavigate();
   const myUid = auth.currentUser?.uid;
-  const [tab, setTab] = useState('ao-vivo');
   const [liveNow, setLiveNow] = useState(null); // null = carregando
   const [scheduled, setScheduled] = useState(null);
   const [followingIds, setFollowingIds] = useState([]);
   const [paidIds, setPaidIds] = useState(new Set());
   const [error, setError] = useState('');
   const [buying, setBuying] = useState('');
-
-  // Filtros da Programação
-  const [fPerson, setFPerson] = useState('');
-  const [fCategory, setFCategory] = useState('');
-  const [fDate, setFDate] = useState('');
+  const [category, setCategory] = useState('');
+  const [bannerIdx, setBannerIdx] = useState(0);
+  const [bannerHover, setBannerHover] = useState(false);
+  const [showAllChannels, setShowAllChannels] = useState(false);
 
   useEffect(() => {
     const onErr = (err) => {
@@ -46,7 +51,7 @@ export default function Lives() {
     };
     const unsubLive = onSnapshot(
       query(collection(db, 'lives'), where('status', '==', 'live')),
-      (snap) => setLiveNow(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort(sortByDateDesc)),
+      (snap) => setLiveNow(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort(sortByViewersDesc)),
       onErr
     );
     const unsubScheduled = onSnapshot(
@@ -89,377 +94,391 @@ export default function Lives() {
   };
 
   const loading = liveNow === null || scheduled === null;
+  const live = liveNow || [];
+  const sched = scheduled || [];
 
-  const filteredProgramacao = useMemo(() => {
-    const p = fPerson.trim().toLowerCase();
-    return (scheduled || []).filter((l) =>
-      (!p || (l.userName || '').toLowerCase().includes(p)) &&
-      (!fCategory || l.category === fCategory) &&
-      (!fDate || sameDay(l.scheduledDate, fDate))
-    );
-  }, [scheduled, fPerson, fCategory, fDate]);
+  // Banners: lives no ar com mais gente primeiro; sem nenhuma no ar, as próximas programadas.
+  const banners = useMemo(() => (live.length ? live.slice(0, 6) : sched.slice(0, 4)), [live, sched]);
+  useEffect(() => { if (bannerIdx >= banners.length) setBannerIdx(0); }, [banners.length, bannerIdx]);
+  useEffect(() => {
+    if (banners.length < 2 || bannerHover) return undefined;
+    const t = setInterval(() => setBannerIdx((i) => (i + 1) % banners.length), 7000);
+    return () => clearInterval(t);
+  }, [banners.length, bannerHover]);
 
-  const list = useMemo(() => {
-    const all = [...(liveNow || []), ...(scheduled || [])];
-    if (tab === 'ao-vivo') return liveNow || [];
-    if (tab === 'programacao') return filteredProgramacao;
-    if (tab === 'agenda') return all.filter((l) => paidIds.has(l.id)).sort(sortByScheduled);
-    return all.filter((l) => followingIds.includes(l.userId));
-  }, [tab, liveNow, scheduled, paidIds, followingIds, filteredProgramacao]);
+  const following = useMemo(() => live.filter((l) => followingIds.includes(l.userId)), [live, followingIds]);
 
-  const emptyText = {
-    'ao-vivo': 'Nenhuma live no ar neste momento.',
-    programacao: 'Nenhuma live programada com esses filtros.',
-    agenda: 'Você ainda não comprou nenhuma live.',
-    seguindo: 'Nenhuma live de quem você segue por enquanto.',
-  }[tab];
+  // Canais recomendados (lado direito): um por criador, os mais vistos primeiro
+  const channels = useMemo(() => {
+    const seen = new Set();
+    return live.filter((l) => (seen.has(l.userId) ? false : seen.add(l.userId)));
+  }, [live]);
+
+  const countByCategory = useMemo(() => {
+    const map = {};
+    LIVE_CATEGORIES.forEach((c) => { map[c] = { live: 0, soon: 0 }; });
+    live.forEach((l) => { if (map[l.category]) map[l.category].live += 1; });
+    sched.forEach((l) => { if (map[l.category]) map[l.category].soon += 1; });
+    return map;
+  }, [live, sched]);
+
+  const inCategory = useMemo(
+    () => (category ? [...live, ...sched].filter((l) => l.category === category) : []),
+    [category, live, sched]
+  );
+
+  const cardProps = (l) => ({
+    live: l,
+    mine: l.userId === myUid,
+    paid: paidIds.has(l.id),
+    buying: buying === l.id,
+    onOpen: () => open(l),
+    onBuy: () => buy(l),
+  });
+
+  const banner = banners[bannerIdx];
 
   return (
-    <div style={styles.container}>
+    <div style={styles.page}>
+      <style>{`
+        .lv-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 28px; }
+        @media (max-width: 1100px) { .lv-wrap { grid-template-columns: minmax(0, 1fr); } .lv-side { display: none; } }
+        .lv-card:hover .lv-thumb { transform: scale(1.03); }
+        .lv-chan:hover { background: #141414; }
+        .lv-cat:hover { transform: translateY(-2px); }
+      `}</style>
       <div style={styles.glow} aria-hidden />
-      <div style={{ position: 'relative', zIndex: 1 }}>
-        <h1 style={styles.pageTitle}>Live</h1>
 
-        <div style={styles.tabs}>
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              style={{ ...styles.tab, ...(tab === t.id ? styles.tabActive : {}) }}
-            >
-              {t.label}
-              {tab === t.id && <span style={styles.indicator} />}
-            </button>
-          ))}
-        </div>
+      <div className="lv-wrap" style={{ position: 'relative', zIndex: 1 }}>
+        {/* ============ CENTRO ============ */}
+        <main style={{ minWidth: 0 }}>
+          {error && <p style={styles.error}>{error}</p>}
 
-        {tab === 'programacao' && (
-          <div style={styles.filters}>
-            <input
-              type="text"
-              placeholder="Pessoa"
-              value={fPerson}
-              onChange={(e) => setFPerson(e.target.value)}
-              style={styles.input}
-            />
-            <input
-              type="date"
-              value={fDate}
-              onChange={(e) => setFDate(e.target.value)}
-              style={styles.input}
-            />
-            <div style={styles.chips}>
-              <button type="button" style={styles.chip(!fCategory)} onClick={() => setFCategory('')}>Todos os temas</button>
-              {LIVE_CATEGORIES.map((c) => (
-                <button key={c} type="button" style={styles.chip(fCategory === c)} onClick={() => setFCategory(fCategory === c ? '' : c)}>
-                  {c}
-                </button>
+          {loading ? (
+            <p style={styles.muted}>Carregando...</p>
+          ) : (
+            <>
+              {/* 1. Banners / indicações */}
+              {banner ? (
+                <section
+                  style={styles.banner}
+                  onMouseEnter={() => setBannerHover(true)}
+                  onMouseLeave={() => setBannerHover(false)}
+                >
+                  <Media src={banner.teaserUrl || banner.thumbnail} autoPlay style={styles.bannerMedia} />
+                  <div style={styles.bannerShade} />
+                  {banner.isPremium && <span style={styles.prizeBadge}><Trophy size={12} /> PREMIADA</span>}
+
+                  {banners.length > 1 && (
+                    <>
+                      <button type="button" aria-label="Anterior" style={{ ...styles.arrow, left: 12 }}
+                        onClick={() => setBannerIdx((i) => (i - 1 + banners.length) % banners.length)}>
+                        <ChevronLeft size={22} />
+                      </button>
+                      <button type="button" aria-label="Próximo" style={{ ...styles.arrow, right: 12 }}
+                        onClick={() => setBannerIdx((i) => (i + 1) % banners.length)}>
+                        <ChevronRight size={22} />
+                      </button>
+                    </>
+                  )}
+
+                  <div style={styles.bannerInfo}>
+                    <div style={styles.bannerTop}>
+                      {banner.status === 'live' ? (
+                        <span style={styles.liveBadge}><span style={styles.liveDot} /> AO VIVO</span>
+                      ) : (
+                        <span style={styles.schedBadge}><CalendarClock size={13} /> {fmtWhen(banner.scheduledDate)}</span>
+                      )}
+                      {banner.status === 'live' && <span style={styles.bannerViewers}><Eye size={15} /> {banner.viewers || 0}</span>}
+                    </div>
+                    <div style={styles.bannerRow}>
+                      <Creator live={banner} size={46} />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <p style={styles.bannerTitle}>{banner.title}</p>
+                        <p style={styles.bannerSub}>
+                          {banner.userName || 'Criador'}
+                          {banner.category ? ` · ${banner.category}` : ''}
+                          {' · '}{banner.price > 0 ? brl(banner.price) : 'Grátis'}
+                        </p>
+                      </div>
+                      <BannerAction live={banner} {...cardProps(banner)} />
+                    </div>
+                    {banners.length > 1 && (
+                      <div style={styles.dots}>
+                        {banners.map((b, i) => (
+                          <button key={b.id} type="button" aria-label={`Banner ${i + 1}`}
+                            style={styles.dot(i === bannerIdx)} onClick={() => setBannerIdx(i)} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              ) : (
+                <div style={styles.empty}>
+                  <Radio size={36} color="#333" />
+                  <p style={styles.muted}>Nenhuma live no ar ou programada neste momento.</p>
+                </div>
+              )}
+
+              {/* 2. Quem eu sigo */}
+              <Section title="Ao vivo de quem você segue">
+                {following.length === 0 ? (
+                  <p style={styles.muted}>
+                    {followingIds.length === 0
+                      ? 'Você ainda não segue ninguém. Siga criadores para ver aqui quando entrarem ao vivo.'
+                      : 'Ninguém que você segue está ao vivo agora.'}
+                  </p>
+                ) : (
+                  <div style={styles.grid}>
+                    {following.map((l) => <LiveCard key={l.id} {...cardProps(l)} />)}
+                  </div>
+                )}
+              </Section>
+
+              {/* 3. Categorias */}
+              <Section title="Categorias que você pode gostar">
+                <div style={styles.catGrid}>
+                  {LIVE_CATEGORIES.map((c) => {
+                    const { Icon, bg } = CATEGORY_STYLE[c] || CATEGORY_STYLE.Outros;
+                    const n = countByCategory[c] || { live: 0, soon: 0 };
+                    const active = category === c;
+                    return (
+                      <button key={c} type="button" className="lv-cat"
+                        style={{ ...styles.cat, background: bg, outline: active ? '2px solid #52fa35' : 'none' }}
+                        onClick={() => setCategory(active ? '' : c)}>
+                        <Icon size={26} color="#fff" style={{ opacity: 0.9 }} />
+                        <span style={styles.catName}>{c}</span>
+                        <span style={styles.catCount}>
+                          {n.live > 0 ? `${n.live} ao vivo` : n.soon > 0 ? `${n.soon} programada${n.soon > 1 ? 's' : ''}` : 'Sem lives'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {category && (
+                  <div style={{ marginTop: 22 }}>
+                    <div style={styles.filterHead}>
+                      <h3 style={styles.subTitle}>{category}</h3>
+                      <button type="button" style={styles.clear} onClick={() => setCategory('')}><X size={14} /> Limpar</button>
+                    </div>
+                    {inCategory.length === 0 ? (
+                      <p style={styles.muted}>Nenhuma live nesta categoria por enquanto.</p>
+                    ) : (
+                      <div style={styles.grid}>
+                        {inCategory.map((l) => <LiveCard key={l.id} {...cardProps(l)} />)}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </Section>
+
+              {/* 4. Próximas lives (mantém a compra de lives programadas) */}
+              {sched.length > 0 && (
+                <Section title="Próximas lives">
+                  <div style={styles.grid}>
+                    {sched.map((l) => <LiveCard key={l.id} {...cardProps(l)} />)}
+                  </div>
+                </Section>
+              )}
+            </>
+          )}
+        </main>
+
+        {/* ============ DIREITA: canais recomendados ============ */}
+        <aside className="lv-side" style={styles.side}>
+          <h3 style={styles.sideTitle}>Canais recomendados</h3>
+          {channels.length === 0 ? (
+            <p style={styles.muted}>Nenhum canal ao vivo agora.</p>
+          ) : (
+            <>
+              {(showAllChannels ? channels : channels.slice(0, 8)).map((l) => (
+                <div key={l.userId} className="lv-chan" style={styles.chan} onClick={() => open(l)} role="button">
+                  <Creator live={l} size={36} plain />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <p style={styles.chanName}>{l.userName || 'Criador'}</p>
+                    <p style={styles.chanSub}>{l.category || l.title}</p>
+                  </div>
+                  <span style={styles.chanViewers}><span style={styles.redDot} /> {l.viewers || 0}</span>
+                </div>
               ))}
-            </div>
-          </div>
-        )}
-
-        {error && <p style={styles.error}>{error}</p>}
-
-        {loading ? (
-          <p style={styles.muted}>Carregando...</p>
-        ) : list.length === 0 ? (
-          <div style={styles.empty}>
-            <Radio size={36} color="#333" />
-            <p style={styles.muted}>{emptyText}</p>
-          </div>
-        ) : (
-          <div style={styles.grid}>
-            {list.map((live) => (
-              <LiveCard
-                key={live.id}
-                live={live}
-                mine={live.userId === myUid}
-                paid={paidIds.has(live.id)}
-                buying={buying === live.id}
-                onOpen={() => open(live)}
-                onBuy={() => buy(live)}
-              />
-            ))}
-          </div>
-        )}
+              {channels.length > 8 && (
+                <button type="button" style={styles.more} onClick={() => setShowAllChannels((v) => !v)}>
+                  {showAllChannels ? 'Mostrar menos' : 'Mostrar mais'}
+                </button>
+              )}
+            </>
+          )}
+        </aside>
       </div>
     </div>
   );
 }
 
-function LiveCard({ live, mine, paid, buying, onOpen, onBuy }) {
+/* ---------- pedaços ---------- */
+
+function Section({ title, children }) {
+  return (
+    <section style={{ marginTop: 34 }}>
+      <h2 style={styles.sectionTitle}>{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Media({ src, style, autoPlay = false, hoverPlay = false }) {
+  if (!src) {
+    return <div style={{ ...style, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(160deg,#0b0b12,#050508)' }}><ImageOff size={36} color="#2a2a2a" /></div>;
+  }
+  if (isVideoUrl(src)) {
+    return (
+      <video
+        src={src}
+        style={style}
+        className="lv-thumb"
+        muted
+        loop
+        playsInline
+        autoPlay={autoPlay}
+        preload="metadata"
+        onMouseEnter={hoverPlay ? (e) => e.currentTarget.play().catch(() => {}) : undefined}
+        onMouseLeave={hoverPlay ? (e) => e.currentTarget.pause() : undefined}
+      />
+    );
+  }
+  return <img src={src} alt="" loading="lazy" decoding="async" className="lv-thumb" style={style} />;
+}
+
+// Foto do criador; clicar abre o perfil (exceto nas próprias lives)
+function Creator({ live, size = 32, plain = false }) {
   const navigate = useNavigate();
+  const canOpen = !!live.userId && live.userId !== auth.currentUser?.uid;
+  const style = {
+    width: size, height: size, borderRadius: '50%', objectFit: 'cover', flexShrink: 0,
+    border: plain ? '2px solid #1f1f1f' : '2px solid #fff', cursor: canOpen ? 'pointer' : 'default',
+    backgroundColor: '#2a2a2a',
+  };
+  const go = (e) => { if (!canOpen) return; e.stopPropagation(); navigate(`/u/${live.userId}`); };
+  return live.userPhoto
+    ? <img src={live.userPhoto} alt="" style={style} onClick={go} />
+    : <div style={style} onClick={go} />;
+}
+
+function BannerAction({ live, mine, paid, buying, onOpen, onBuy }) {
+  if (live.status === 'live' || mine) {
+    return <button type="button" style={styles.watchBtn} onClick={onOpen}><Play size={16} fill="#000" /> {mine ? 'Continuar' : 'Assistir agora'}</button>;
+  }
+  if (paid) return <div style={styles.paidTag}><Check size={15} /> Na sua agenda</div>;
+  if (live.price > 0) {
+    return <button type="button" style={styles.watchBtn} onClick={onBuy} disabled={buying}>{buying ? 'Comprando...' : `Comprar · ${brl(live.price)}`}</button>;
+  }
+  return <div style={styles.paidTag}><CalendarClock size={15} /> Grátis · aguarde</div>;
+}
+
+function LiveCard({ live, mine, paid, buying, onOpen, onBuy }) {
   const isLive = live.status === 'live';
   const media = live.teaserUrl || live.thumbnail;
-  const when = live.scheduledDate
-    ? new Date(live.scheduledDate).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-    : '';
 
-  let action;
-  if (isLive || mine) {
-    action = (
-      <button type="button" style={styles.watchBtn} onClick={onOpen}>
-        <Play size={18} fill="#000" /> {mine ? 'Continuar transmissão' : 'Assistir Live'}
-      </button>
-    );
-  } else if (paid) {
-    action = (
-      <div style={styles.paidTag}><Check size={16} /> Na sua agenda</div>
-    );
-  } else if (live.price > 0) {
-    action = (
-      <button type="button" style={styles.watchBtn} onClick={onBuy} disabled={buying}>
-        {buying ? 'Comprando...' : `Comprar · ${brl(live.price)}`}
-      </button>
-    );
-  } else {
-    action = <div style={styles.paidTag}><CalendarClock size={16} /> Grátis · aguarde o início</div>;
+  let foot = null;
+  if (!isLive && !mine) {
+    if (paid) foot = <span style={styles.cardTag}><Check size={13} /> Na sua agenda</span>;
+    else if (live.price > 0) {
+      foot = (
+        <button type="button" style={styles.buyBtn} disabled={buying}
+          onClick={(e) => { e.stopPropagation(); onBuy(); }}>
+          {buying ? 'Comprando...' : `Comprar · ${brl(live.price)}`}
+        </button>
+      );
+    } else foot = <span style={styles.cardTag}><CalendarClock size={13} /> Grátis · aguarde o início</span>;
   }
 
   return (
-    <div style={styles.card}>
-      {media ? (
-        isVideoUrl(media) ? (
-          <video
-            src={media}
-            style={styles.cardMedia}
-            muted
-            loop
-            playsInline
-            preload="metadata"
-            onMouseEnter={(e) => e.currentTarget.play().catch(() => {})}
-            onMouseLeave={(e) => e.currentTarget.pause()}
-          />
-        ) : (
-          <img src={media} alt="" loading="lazy" decoding="async" style={styles.cardMedia} />
-        )
-      ) : (
-        <div style={styles.cardEmpty}><ImageOff size={36} color="#2a2a2a" /></div>
-      )}
-      <div style={styles.cardShade} />
-
-      {live.isPremium && <span style={styles.prizeBadge}><Trophy size={11} /> PREMIADA</span>}
-
-      <div style={styles.cardBottom}>
+    <div className="lv-card" style={styles.card} onClick={isLive || mine ? onOpen : undefined} role={isLive || mine ? 'button' : undefined}>
+      <div style={styles.thumbBox}>
+        <Media src={media} hoverPlay style={styles.thumb} />
         {isLive ? (
-          <span style={styles.liveBadge}><span style={styles.liveBadgeDot} /> AO VIVO</span>
+          <span style={{ ...styles.liveBadge, ...styles.thumbBadge }}><span style={styles.liveDot} /> AO VIVO</span>
         ) : (
-          <span style={styles.scheduledBadge}><CalendarClock size={13} /> {when}</span>
+          <span style={{ ...styles.schedBadge, ...styles.thumbBadge }}><CalendarClock size={12} /> {fmtWhen(live.scheduledDate)}</span>
         )}
-
-        <div
-          style={{ ...styles.creator, cursor: live.userId && live.userId !== auth.currentUser?.uid ? 'pointer' : 'default' }}
-          onClick={(e) => {
-            if (!live.userId || live.userId === auth.currentUser?.uid) return;
-            e.stopPropagation();
-            navigate(`/u/${live.userId}`);
-          }}
-        >
-          {live.userPhoto ? (
-            <img src={live.userPhoto} alt="" style={styles.creatorPhoto} />
-          ) : (
-            <div style={{ ...styles.creatorPhoto, backgroundColor: '#2a2a2a' }} />
-          )}
-          <span style={styles.creatorName}>{live.userName || 'Criador'}</span>
-        </div>
-
-        <p style={styles.cardTitle}>{live.title}</p>
-        <div style={styles.cardMeta}>
-          {isLive && <span style={styles.metaItem}><Eye size={16} /> {live.viewers || 0}</span>}
-          <span style={styles.price}>{live.price > 0 ? brl(live.price) : 'Grátis'}</span>
-          {live.category && <span style={styles.metaMuted}>{live.category}</span>}
-        </div>
-        {action}
+        {isLive && <span style={styles.thumbViewers}><Eye size={13} /> {live.viewers || 0}</span>}
+        {live.isPremium && <span style={styles.prizeSmall}><Trophy size={10} /> PREMIADA</span>}
       </div>
+      <div style={styles.cardInfo}>
+        <Creator live={live} size={38} plain />
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <p style={styles.cardTitle}>{live.title}</p>
+          <p style={styles.cardSub}>{live.userName || 'Criador'}</p>
+          <p style={styles.cardSub}>
+            {live.category || 'Live'} · {live.price > 0 ? brl(live.price) : 'Grátis'}
+          </p>
+        </div>
+      </div>
+      {foot && <div style={{ marginTop: 8 }}>{foot}</div>}
     </div>
   );
 }
 
 const styles = {
-  container: {
-    fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif",
-    maxWidth: 1100,
-    margin: '0 auto',
-    position: 'relative',
-  },
+  page: { fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif", maxWidth: 1480, margin: '0 auto', position: 'relative', color: '#fff' },
   glow: {
-    position: 'fixed',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: '360px',
-    pointerEvents: 'none',
-    background: 'radial-gradient(ellipse 80% 100% at 50% 0%, rgba(96, 36, 140, 0.55) 0%, rgba(40, 14, 70, 0.28) 45%, rgba(1, 2, 8, 0) 100%)',
+    position: 'fixed', top: 0, left: 0, right: 0, height: 360, pointerEvents: 'none',
+    background: 'radial-gradient(ellipse 80% 100% at 50% 0%, rgba(96,36,140,0.45) 0%, rgba(40,14,70,0.22) 45%, rgba(1,2,8,0) 100%)',
   },
-  pageTitle: { color: '#fff', fontSize: 34, fontWeight: 800, margin: '0 0 20px 0' },
-  tabs: {
-    display: 'flex',
-    gap: 36,
-    borderBottom: '1px solid #1a1a1a',
-    marginBottom: 24,
-  },
-  tab: {
-    position: 'relative',
-    padding: '10px 0 12px',
-    border: 'none',
-    backgroundColor: 'transparent',
-    color: '#666',
-    fontSize: 15,
-    fontWeight: 600,
-    cursor: 'pointer',
-    fontFamily: 'inherit',
-  },
-  tabActive: { color: '#fff' },
-  indicator: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: '#00ff00',
-  },
-  filters: { display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 22 },
-  input: {
-    padding: '9px 14px',
-    borderRadius: 20,
-    border: '1px solid #2a2a2a',
-    backgroundColor: '#141414',
-    color: '#fff',
-    fontSize: 13,
-    fontFamily: 'inherit',
-    outline: 'none',
-    colorScheme: 'dark',
-  },
-  chips: { display: 'flex', flexWrap: 'wrap', gap: 8, width: '100%' },
-  chip: (active) => ({
-    padding: '7px 14px',
-    borderRadius: 18,
-    border: active ? '1px solid #00ff00' : '1px solid #2a2a2a',
-    backgroundColor: active ? 'rgba(0,255,0,0.12)' : '#141414',
-    color: active ? '#00ff00' : '#bbb',
-    fontSize: 12,
-    fontWeight: 600,
-    cursor: 'pointer',
-    fontFamily: 'inherit',
-  }),
   muted: { color: '#777', fontSize: 14, margin: 0 },
   error: { color: '#ff4444', fontSize: 13 },
-  empty: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: 10,
-    padding: '60px 0',
-    border: '1px dashed #1f1f1f',
-    borderRadius: 14,
-  },
-  grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 18 },
-  card: {
-    position: 'relative',
-    aspectRatio: '3 / 4.4',
-    borderRadius: 18,
-    overflow: 'hidden',
-    backgroundColor: '#000',
-    border: '1px solid #1a1a1a',
-  },
-  cardMedia: { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' },
-  cardEmpty: {
-    position: 'absolute',
-    inset: 0,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    background: 'linear-gradient(160deg, #0b0b12, #050508)',
-  },
-  cardShade: {
-    position: 'absolute',
-    inset: 0,
-    background: 'linear-gradient(transparent 35%, rgba(0,0,0,0.85) 70%, rgba(0,0,0,0.97))',
-  },
-  prizeBadge: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    display: 'flex',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#FFD700',
-    color: '#000',
-    fontSize: 10,
-    fontWeight: 800,
-    borderRadius: 8,
-    padding: '3px 8px',
-  },
-  cardBottom: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16 },
-  liveBadge: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 7,
-    backgroundColor: '#ff4444',
-    color: '#fff',
-    fontSize: 13,
-    fontWeight: 800,
-    borderRadius: 20,
-    padding: '6px 14px',
-  },
-  liveBadgeDot: { width: 8, height: 8, borderRadius: '50%', backgroundColor: '#fff' },
-  scheduledBadge: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    color: '#00ff00',
-    fontSize: 12,
-    fontWeight: 800,
-    borderRadius: 20,
-    padding: '6px 14px',
-  },
-  creator: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 12 },
-  creatorPhoto: { width: 32, height: 32, borderRadius: '50%', objectFit: 'cover', border: '2px solid #fff' },
-  creatorName: { color: '#fff', fontSize: 15, fontWeight: 700 },
-  cardTitle: {
-    color: '#fff',
-    fontSize: 14,
-    margin: '10px 0 6px 0',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  cardMeta: { display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', marginBottom: 12 },
-  metaItem: { display: 'flex', alignItems: 'center', gap: 6, color: '#fff', fontSize: 14, fontWeight: 600 },
-  price: { color: '#fff', fontSize: 14, fontWeight: 700 },
-  metaMuted: { color: '#aaa', fontSize: 12 },
-  watchBtn: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    width: '100%',
-    border: 'none',
-    borderRadius: 24,
-    padding: '12px 0',
-    backgroundColor: '#fff',
-    color: '#000',
-    fontSize: 15,
-    fontWeight: 800,
-    cursor: 'pointer',
-    fontFamily: 'inherit',
-  },
-  paidTag: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    width: '100%',
-    borderRadius: 24,
-    padding: '11px 0',
-    border: '1px solid #00ff00',
-    color: '#00ff00',
-    fontSize: 14,
-    fontWeight: 700,
-    boxSizing: 'border-box',
-  },
+  empty: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, padding: '70px 0', border: '1px dashed #1f1f1f', borderRadius: 14 },
+
+  banner: { position: 'relative', height: 380, borderRadius: 16, overflow: 'hidden', backgroundColor: '#000', border: '1px solid #1a1a1a' },
+  bannerMedia: { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' },
+  bannerShade: { position: 'absolute', inset: 0, background: 'linear-gradient(transparent 30%, rgba(0,0,0,0.82) 75%, rgba(0,0,0,0.95))' },
+  arrow: { position: 'absolute', top: '40%', width: 38, height: 38, borderRadius: '50%', border: 'none', backgroundColor: 'rgba(0,0,0,0.55)', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2 },
+  bannerInfo: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: '18px 22px 16px' },
+  bannerTop: { display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 },
+  bannerViewers: { display: 'flex', alignItems: 'center', gap: 5, color: '#fff', fontSize: 14, fontWeight: 700 },
+  bannerRow: { display: 'flex', alignItems: 'center', gap: 14 },
+  bannerTitle: { margin: 0, fontSize: 22, fontWeight: 800, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  bannerSub: { margin: '3px 0 0', color: '#cfcfd6', fontSize: 14 },
+  dots: { display: 'flex', gap: 7, justifyContent: 'center', marginTop: 14 },
+  dot: (active) => ({ width: active ? 22 : 8, height: 8, borderRadius: 4, border: 'none', padding: 0, cursor: 'pointer', backgroundColor: active ? '#52fa35' : 'rgba(255,255,255,0.35)', transition: 'width .2s' }),
+  prizeBadge: { position: 'absolute', top: 14, right: 14, display: 'flex', alignItems: 'center', gap: 4, backgroundColor: '#FFD700', color: '#000', fontSize: 11, fontWeight: 800, borderRadius: 8, padding: '4px 9px', zIndex: 2 },
+
+  liveBadge: { display: 'inline-flex', alignItems: 'center', gap: 6, backgroundColor: '#e5303a', color: '#fff', fontSize: 12, fontWeight: 800, borderRadius: 6, padding: '4px 10px' },
+  liveDot: { width: 7, height: 7, borderRadius: '50%', backgroundColor: '#fff' },
+  schedBadge: { display: 'inline-flex', alignItems: 'center', gap: 5, backgroundColor: 'rgba(0,0,0,0.7)', color: '#52fa35', fontSize: 12, fontWeight: 800, borderRadius: 6, padding: '4px 10px' },
+
+  watchBtn: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, border: 'none', borderRadius: 22, padding: '11px 22px', backgroundColor: '#52fa35', color: '#000', fontSize: 14, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' },
+  paidTag: { display: 'flex', alignItems: 'center', gap: 7, borderRadius: 22, padding: '10px 18px', border: '1px solid #52fa35', color: '#52fa35', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' },
+
+  sectionTitle: { fontSize: 18, fontWeight: 800, margin: '0 0 14px', color: '#fff' },
+  subTitle: { fontSize: 16, fontWeight: 800, margin: 0 },
+  grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 18 },
+
+  card: { cursor: 'default', minWidth: 0 },
+  thumbBox: { position: 'relative', aspectRatio: '16 / 9', borderRadius: 10, overflow: 'hidden', backgroundColor: '#000', border: '1px solid #1a1a1a' },
+  thumb: { width: '100%', height: '100%', objectFit: 'cover', display: 'block', transition: 'transform .25s' },
+  thumbBadge: { position: 'absolute', top: 8, left: 8 },
+  thumbViewers: { position: 'absolute', left: 8, bottom: 8, display: 'flex', alignItems: 'center', gap: 5, backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 6, padding: '3px 8px', fontSize: 12, fontWeight: 700 },
+  prizeSmall: { position: 'absolute', top: 8, right: 8, display: 'flex', alignItems: 'center', gap: 3, backgroundColor: '#FFD700', color: '#000', fontSize: 9, fontWeight: 800, borderRadius: 6, padding: '3px 7px' },
+  cardInfo: { display: 'flex', gap: 10, marginTop: 10 },
+  cardTitle: { margin: 0, fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  cardSub: { margin: '2px 0 0', color: '#9a9aa5', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  cardTag: { display: 'inline-flex', alignItems: 'center', gap: 5, color: '#52fa35', fontSize: 12, fontWeight: 700 },
+  buyBtn: { width: '100%', border: 'none', borderRadius: 18, padding: '9px 0', backgroundColor: '#fff', color: '#000', fontSize: 13, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit' },
+
+  catGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 12 },
+  cat: { border: 'none', borderRadius: 12, padding: '16px 14px', height: 110, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'flex-start', cursor: 'pointer', fontFamily: 'inherit', color: '#fff', textAlign: 'left', transition: 'transform .15s' },
+  catName: { fontSize: 15, fontWeight: 800 },
+  catCount: { fontSize: 12, color: 'rgba(255,255,255,0.8)' },
+  filterHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  clear: { display: 'flex', alignItems: 'center', gap: 5, background: 'none', border: '1px solid #2a2a2a', color: '#bbb', borderRadius: 16, padding: '5px 12px', fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' },
+
+  side: { alignSelf: 'start', position: 'sticky', top: 16, paddingTop: 4 },
+  sideTitle: { fontSize: 13, fontWeight: 800, letterSpacing: 0.6, textTransform: 'uppercase', color: '#cfcfd6', margin: '0 0 10px' },
+  chan: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 8px', borderRadius: 10, cursor: 'pointer' },
+  chanName: { margin: 0, fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  chanSub: { margin: '2px 0 0', color: '#8a8a95', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  chanViewers: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#ddd' },
+  redDot: { width: 8, height: 8, borderRadius: '50%', backgroundColor: '#e5303a' },
+  more: { background: 'none', border: 'none', color: '#52fa35', fontSize: 13, fontWeight: 700, cursor: 'pointer', padding: '10px 8px', fontFamily: 'inherit' },
 };
