@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { collection, query, where, orderBy, limit, onSnapshot, doc, updateDoc } from 'firebase/firestore';
 import { db, auth } from '../firebase';
+import { acceptFollowRequest, declineFollowRequest } from '../lib/follow';
 import { Heart, MessageCircle, UserPlus, Bell } from 'lucide-react';
 
 // ✅ Mesma lógica de data relativa usada no resto do site (e no App)
@@ -69,6 +70,17 @@ export default function Notificacoes() {
     }
   };
 
+  const handleRequest = async (e, n, accept) => {
+    e.stopPropagation();
+    try {
+      if (accept) await acceptFollowRequest(n);
+      else await declineFollowRequest(n);
+    } catch (error) {
+      console.error('[Notificacoes] Erro no pedido de seguir:', error);
+      window.alert('Não foi possível completar a ação.');
+    }
+  };
+
   if (loading) {
     return <p style={styles.emptyText}>Carregando...</p>;
   }
@@ -84,8 +96,8 @@ export default function Notificacoes() {
           {notifications.map((n) => {
             const { Icon, color } = iconFor(n.type);
             return (
+              <div key={n.id}>
               <button
-                key={n.id}
                 type="button"
                 onClick={() => markAsRead(n)}
                 style={{ ...styles.item, ...(n.read ? {} : styles.itemUnread) }}
@@ -106,6 +118,13 @@ export default function Notificacoes() {
                 </div>
                 {!n.read && <span style={styles.dot} />}
               </button>
+              {n.type === 'follow_request' && (
+                <div style={{ display: 'flex', gap: 8, padding: '0 14px 12px 72px' }}>
+                  <button type="button" onClick={(e) => handleRequest(e, n, true)} style={{ background: '#52fa35', color: '#000', border: 'none', borderRadius: 16, padding: '7px 16px', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>Aceitar</button>
+                  <button type="button" onClick={(e) => handleRequest(e, n, false)} style={{ background: 'transparent', color: '#ccc', border: '1px solid #2a2a2a', borderRadius: 16, padding: '7px 16px', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>Recusar</button>
+                </div>
+              )}
+              </div>
             );
           })}
         </div>

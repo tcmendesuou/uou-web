@@ -14,6 +14,7 @@ const Perfil = lazy(() => import('./pages/Perfil'));
 const Criar = lazy(() => import('./pages/Criar'));
 const EmpresaPosts = lazy(() => import('./pages/EmpresaPosts'));
 const Postar = lazy(() => import('./pages/Postar'));
+const PerfilPublico = lazy(() => import('./pages/PerfilPublico'));
 const Lives = lazy(() => import('./pages/Lives'));
 const LiveViewer = lazy(() => import('./pages/LiveViewer'));
 const LiveHost = lazy(() => import('./pages/LiveHost'));
@@ -76,6 +77,7 @@ export default function App() {
           <Route path="home" element={<Home />} />
 
           {/* Modo Usuário */}
+          <Route path="u/:userId" element={<PerfilPublico />} />
           <Route path="lives" element={<Lives />} />
           <Route path="lives/:liveId" element={<LiveViewer />} />
           <Route path="notificacoes" element={<Notificacoes />} />

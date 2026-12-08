@@ -8,6 +8,8 @@ import { usePostLike, postLink } from '../lib/postActions';
 import CommentsPanel from './CommentsPanel';
 import MusicChip from './MusicChip';
 import ReportModal from './ReportModal';
+import VerifiedBadge from './VerifiedBadge';
+import { isVerifiedUser } from '../lib/verification';
 import { useMusicPreview } from '../lib/music';
 import {
   Heart, MessageCircle, Send, Flag, Lock, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Radio, Users, CalendarClock,
@@ -43,12 +45,17 @@ function toHandle(item) {
 function CreatorHeader({ item, following }) {
   const handle = toHandle(item);
   const mine = item.userId === auth.currentUser?.uid;
+  const navigate = useNavigate();
+  const canOpen = !!item.userId && !mine;
   return (
     <>
-      <div style={styles.topInfo}>
+      <div
+        style={{ ...styles.topInfo, cursor: canOpen ? 'pointer' : 'default' }}
+        onClick={canOpen ? (e) => { e.stopPropagation(); navigate(`/u/${item.userId}`); } : undefined}
+      >
         <img src={item.userPhoto || 'https://via.placeholder.com/40'} alt={item.userName} style={styles.avatar} />
         <div style={styles.creatorText}>
-          <span style={styles.userName}>{item.userName}</span>
+          <span style={styles.userName}>{item.userName}{item.userVerified && <> <VerifiedBadge size={14} style={{ verticalAlign: 'middle' }} /></>}</span>
           <span style={styles.handleRow}>
             {handle ? `@${handle} · ` : ''}{timeAgo(item.createdAt)}
           </span>
@@ -105,6 +112,7 @@ function useFeedLives(followingIds) {
       userName: userData.name || live.userName || 'Usuário',
       userPhoto: userData.photoURL || live.userPhoto || null,
       userHandle: userData.userHandle || userData.username || userData.handle || null,
+      userVerified: isVerifiedUser(userData),
       price: live.price || 0,
       category: live.category,
       viewers: live.viewers || 0,
@@ -194,6 +202,7 @@ export default function PostFeed({ selectedTab, searchText }) {
           userName: userData.name || 'Usuário',
           userPhoto: userData.photoURL || null,
           userHandle: userData.userHandle || userData.username || userData.handle || null,
+          userVerified: isVerifiedUser(userData),
         };
       });
       return Promise.all(promises);

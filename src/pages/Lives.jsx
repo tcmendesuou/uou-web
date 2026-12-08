@@ -190,6 +190,7 @@ export default function Lives() {
 }
 
 function LiveCard({ live, mine, paid, buying, onOpen, onBuy }) {
+  const navigate = useNavigate();
   const isLive = live.status === 'live';
   const media = live.teaserUrl || live.thumbnail;
   const when = live.scheduledDate
@@ -248,7 +249,14 @@ function LiveCard({ live, mine, paid, buying, onOpen, onBuy }) {
           <span style={styles.scheduledBadge}><CalendarClock size={13} /> {when}</span>
         )}
 
-        <div style={styles.creator}>
+        <div
+          style={{ ...styles.creator, cursor: live.userId && live.userId !== auth.currentUser?.uid ? 'pointer' : 'default' }}
+          onClick={(e) => {
+            if (!live.userId || live.userId === auth.currentUser?.uid) return;
+            e.stopPropagation();
+            navigate(`/u/${live.userId}`);
+          }}
+        >
           {live.userPhoto ? (
             <img src={live.userPhoto} alt="" style={styles.creatorPhoto} />
           ) : (
