@@ -11,6 +11,9 @@ import { isVerifiedUser } from '../lib/verification';
 import VerifiedBadge from '../components/VerifiedBadge';
 import ReportModal from '../components/ReportModal';
 
+const MISSED_GRACE_MS = 15 * 60 * 1000;
+const isMissed = (l) => l.status === 'scheduled' && !!l.scheduledDate && Date.now() - new Date(l.scheduledDate).getTime() > MISSED_GRACE_MS;
+
 const FOLLOW_LABEL = { none: 'Seguir', following: 'Seguindo', pending: 'Pendente' };
 
 export default function PerfilPublico() {
@@ -147,6 +150,8 @@ export default function PerfilPublico() {
                 <Link key={l.id} to={`/lives/${l.id}`} style={styles.liveItem}>
                   {l.status === 'live' ? (
                     <span style={styles.liveBadge}><Radio size={13} /> AO VIVO</span>
+                  ) : isMissed(l) ? (
+                    <span style={styles.missedBadge}>NÃO REALIZADA</span>
                   ) : (
                     <span style={styles.schedBadge}>
                       <CalendarClock size={13} />{' '}
@@ -202,6 +207,7 @@ const styles = {
   liveList: { display: 'flex', flexDirection: 'column', gap: 8 },
   liveItem: { display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderRadius: 12, backgroundColor: '#0d0d0d', border: '1px solid #1a1a1a', color: '#f0f0f0', textDecoration: 'none' },
   liveBadge: { display: 'inline-flex', alignItems: 'center', gap: 4, color: '#fff', backgroundColor: '#e5303a', borderRadius: 6, padding: '3px 8px', fontSize: 11, fontWeight: 800 },
+  missedBadge: { display: 'inline-flex', alignItems: 'center', color: '#9a9aa5', backgroundColor: '#1a1a1a', borderRadius: 6, padding: '3px 8px', fontSize: 11, fontWeight: 800 },
   schedBadge: { display: 'inline-flex', alignItems: 'center', gap: 4, color: '#52fa35', backgroundColor: 'rgba(82,250,53,0.1)', borderRadius: 6, padding: '3px 8px', fontSize: 11, fontWeight: 700 },
   liveTitle: { fontSize: 14, fontWeight: 600, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   lockedBox: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '30px 0', textAlign: 'center' },

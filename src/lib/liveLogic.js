@@ -248,12 +248,22 @@ export async function createLive(values, creatorWallet) {
   const {
     title, description, price, category, duration, isPremium,
     prizeSource, prizeAmount, prizePercent, isScheduled, scheduledAt, teaserFile,
-    commentsEnabled = true,
+    commentsEnabled = true, isFree = false,
   } = values;
 
   if (!title.trim()) throw new Error('Adicione um título para a live.');
-  const priceValue = parseMoney(price);
-  if (priceValue <= 0) throw new Error('Adicione um preço válido.');
+  const rules = await getFinanceRules();
+  const FREE_MAX_MINUTES = 60; // igual ao app (FREE_LIVE_MAX_DURATION_MINUTES)
+  const MAX_DAYS_AHEAD = 45; // igual ao app (maxSchedulingDaysAhead)
+  const priceValue = isFree ? 0 : parseMoney(price);
+  if (isFree && isPremium) throw new Error('Live gratuita não pode ser premiada.');
+  if (!isFree) {
+    const minPrice = isPremium ? rules.live.minPremiada : rules.live.minPaid;
+    if (priceValue <= 0 || priceValue < minPrice) {
+      throw new Error(`O valor mínimo para ${isPremium ? 'live premiada' : 'live paga'} é ${brl(minPrice)}.`);
+    }
+  }
+  if (isFree && parseInt(duration, 10) > FREE_MAX_MINUTES) throw new Error(`Live gratuita tem no máximo ${FREE_MAX_MINUTES} minutos.`);
 
   if (isPremium && prizeSource === 'wallet' && !isScheduled) {
     const fixed = parseMoney(prizeAmount);
@@ -272,6 +282,7 @@ export async function createLive(values, creatorWallet) {
     const when = scheduledAt ? new Date(scheduledAt) : null;
     if (!when || Number.isNaN(when.getTime())) throw new Error('Escolha a data e a hora da live agendada.');
     if (when.getTime() < Date.now() - 60 * 1000) throw new Error('A data da live agendada precisa estar no futuro.');
+    if (when.getTime() > Date.now() + MAX_DAYS_AHEAD * 24 * 60 * 60 * 1000) throw new Error(`Só dá para agendar com até ${MAX_DAYS_AHEAD} dias de antecedência.`);
     scheduledIso = when.toISOString();
   }
 
@@ -293,11 +304,22 @@ export async function createLive(values, creatorWallet) {
     thumbnail: teaserURL || '',
     teaserUrl: teaserURL || '',
     isPremium: !!isPremium,
+    exclusive: false,
     prizeSource: isPremium ? prizeSource : null,
     prizeAmount: isPremium && prizeSource === 'wallet' ? parseMoney(prizeAmount) : null,
     prizePercent: isPremium && prizeSource === 'pot' ? parseMoney(prizePercent) : null,
     potBalance: 0,
     prizeReserve: 0, // só é debitada quando a live realmente começa
+    guestUids: [],
+    guestHistory: [],
+    guestsCompete: false,
+    paramsSnapshot: null,
+    feeSnapshot: {
+      estruturaPercent: rules.live.estruturaPercent,
+      uouPercent: rules.live.uouPercent,
+      minPaid: rules.live.minPaid,
+      minPremiada: rules.live.minPremiada,
+    },
     viewers: 0,
     likes: 0,
     commentsEnabled: commentsEnabled !== false,

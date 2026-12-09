@@ -95,15 +95,15 @@ export default function Layout() {
   const menuItems = activeCompany ? COMPANY_MENU : (isCreator ? CREATOR_MENU : USER_MENU);
 
   const toggleRole = () => {
-    setIsCreator((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('uou_web_role', next ? 'creator' : 'user');
-      } catch {
-        // ignora se localStorage não estiver disponível
-      }
-      return next;
-    });
+    const next = !isCreator;
+    setIsCreator(next);
+    try {
+      localStorage.setItem('uou_web_role', next ? 'creator' : 'user');
+    } catch {
+      // ignora se localStorage não estiver disponível
+    }
+    // Trocar de modo leva para a página inicial do modo: Criador → Dashboard, Usuário → Lives.
+    navigate('/');
   };
 
   const roleToggle = (

@@ -11,6 +11,9 @@ import {
   DEFAULT_LIVE_CONFIG, createLive, deleteLive,
 } from '../lib/liveLogic';
 
+// Live premiada desligada por enquanto (proibida por lei; estamos estudando uma alternativa).
+const PREMIUM_ENABLED = false;
+
 const GREEN = '#52fa35';
 const GOLD = '#FFD700';
 
@@ -23,6 +26,7 @@ export default function LiveForm() {
   const [price, setPrice] = useState('');
   const [category, setCategory] = useState('Turismo');
   const [duration, setDuration] = useState('30');
+  const [isFree, setIsFree] = useState(false); // live gratuita: sem preço, máx. 60 min
   const [isPremium, setIsPremium] = useState(false);
   const [prizeSource, setPrizeSource] = useState('pot');
   const [prizePercent, setPrizePercent] = useState('50');
@@ -103,7 +107,7 @@ export default function LiveForm() {
   };
 
   const priceValue = parseMoney(price);
-  const creatorPerViewer = priceValue > 0 ? calcShares(priceValue, config).creatorValue : 0;
+  const creatorPerViewer = !isFree && priceValue > 0 ? calcShares(priceValue, config).creatorValue : 0;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -114,7 +118,7 @@ export default function LiveForm() {
     try {
       const result = await createLive(
         {
-          title, description, price, category, duration, isPremium,
+          title, description, price, category, duration, isPremium, isFree,
           prizeSource, prizeAmount, prizePercent, isScheduled, scheduledAt, teaserFile,
           commentsEnabled,
         },
@@ -207,6 +211,19 @@ export default function LiveForm() {
           />
         </Field>
 
+        <div style={{ ...styles.switchRow, marginBottom: 20 }}>
+          <div>
+            <p style={styles.label}>Live gratuita</p>
+            <p style={styles.sub}>{isFree ? 'Ninguém paga para entrar · máximo de 60 minutos' : 'Os espectadores pagam para entrar'}</p>
+          </div>
+          <Switch
+            on={isFree}
+            onChange={(v) => { setIsFree(v); if (v && Number(duration) > 60) setDuration('60'); }}
+            label="Live gratuita"
+          />
+        </div>
+
+        {!isFree && (
         <Field label="Preço (R$)">
           <input
             style={styles.input}
@@ -224,8 +241,10 @@ export default function LiveForm() {
             </div>
           )}
         </Field>
+        )}
 
-        {/* Live premiada */}
+        {/* Live premiada — DESLIGADA por enquanto (a lei proíbe; em estudo). Para religar: PREMIUM_ENABLED = true */}
+        {PREMIUM_ENABLED && (
         <div style={{ marginBottom: 20 }}>
           <div style={styles.switchRow}>
             <div>
@@ -277,6 +296,7 @@ export default function LiveForm() {
             </div>
           )}
         </div>
+        )}
 
         <Field label="Categoria">
           <div style={styles.chips}>
@@ -290,7 +310,7 @@ export default function LiveForm() {
 
         <Field label="Duração estimada">
           <div style={styles.chips}>
-            {LIVE_DURATIONS.map((d) => (
+            {LIVE_DURATIONS.filter((d) => !isFree || Number(d.value) <= 60).map((d) => (
               <button key={d.value} type="button" style={styles.chip(duration === d.value)} onClick={() => setDuration(d.value)}>
                 {d.label}
               </button>

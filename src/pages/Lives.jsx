@@ -13,6 +13,10 @@ import { db, auth } from '../firebase';
 import { brl, isVideoUrl, payForLive, LIVE_CATEGORIES } from '../lib/liveLogic';
 
 const sortByViewersDesc = (a, b) => (b.viewers || 0) - (a.viewers || 0);
+// Live agendada que passou do horário e não começou = "não realizada": some das buscas
+// (continua só no perfil de quem agendou). 15 min de tolerância (igual ao scheduledNoShowMinutes do app).
+const MISSED_GRACE_MS = 15 * 60 * 1000;
+const isMissed = (l, now) => l.status === 'scheduled' && !!l.scheduledDate && now - new Date(l.scheduledDate).getTime() > MISSED_GRACE_MS;
 const sortByScheduled = (a, b) => (a.scheduledDate || '').localeCompare(b.scheduledDate || '');
 
 const CATEGORY_STYLE = {
@@ -43,6 +47,8 @@ export default function Lives() {
   const [bannerIdx, setBannerIdx] = useState(0);
   const [bannerHover, setBannerHover] = useState(false);
   const [showAllChannels, setShowAllChannels] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60 * 1000); return () => clearInterval(t); }, []);
 
   useEffect(() => {
     const onErr = (err) => {
@@ -95,7 +101,7 @@ export default function Lives() {
 
   const loading = liveNow === null || scheduled === null;
   const live = liveNow || [];
-  const sched = scheduled || [];
+  const sched = useMemo(() => (scheduled || []).filter((x) => !isMissed(x, now)), [scheduled, now]);
 
   // Banners: lives no ar com mais gente primeiro; sem nenhuma no ar, as próximas programadas.
   const banners = useMemo(() => (live.length ? live.slice(0, 6) : sched.slice(0, 4)), [live, sched]);
