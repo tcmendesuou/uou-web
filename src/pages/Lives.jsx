@@ -203,6 +203,8 @@ export default function Lives() {
         @media (max-width: 1100px) { .lv-wrap { grid-template-columns: minmax(0, 1fr); } .lv-side { display: none; } }
         .lv-card:hover .lv-thumb { transform: scale(1.03); }
         .lv-chan:hover { background: #141414; }
+        .lv-side { scrollbar-width: none; -ms-overflow-style: none; }
+        .lv-side::-webkit-scrollbar { display: none; }
         .lv-cat:hover { transform: translateY(-2px); }
       `}</style>
       <div style={styles.glow} aria-hidden />
@@ -669,7 +671,7 @@ const styles = {
   filterHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   clear: { display: 'flex', alignItems: 'center', gap: 5, background: 'none', border: '1px solid #2a2a2a', color: '#bbb', borderRadius: 16, padding: '5px 12px', fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' },
 
-  side: { alignSelf: 'start', position: 'sticky', top: 16, paddingTop: 4, maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', scrollbarWidth: 'thin' },
+  side: { alignSelf: 'start', position: 'sticky', top: 16, paddingTop: 4, maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', scrollbarWidth: 'none' },
   sideTitle: { fontSize: 13, fontWeight: 800, letterSpacing: 0.6, textTransform: 'uppercase', color: '#cfcfd6', margin: '0 0 10px' },
   chan: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 8px', borderRadius: 10, cursor: 'pointer' },
   chanName: { margin: 0, fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
