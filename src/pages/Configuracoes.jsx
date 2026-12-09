@@ -5,7 +5,7 @@ import { ref, uploadBytes } from 'firebase/storage';
 import { auth, db, storage } from '../firebase';
 import {
   COMPANY_ROLES, REQUEST_STATUS, formatCnpj, onlyDigits, validCnpj,
-  useMyCompanies, useMyCompanyRequests, useMyInvites, logCompanyActivity,
+  useMyCompanies, useMyCompanyRequests, useMyInvites, logCompanyActivity, COMPANIES_ENABLED,
 } from '../lib/companies';
 
 const MAX_FILE = 10 * 1024 * 1024; // 10 MB
@@ -131,7 +131,8 @@ export default function Configuracoes() {
         </div>
       </section>
 
-      {/* ── Empresas ── */}
+      {/* ── Empresas (desligado por enquanto: COMPANIES_ENABLED em lib/companies.js) ── */}
+      {COMPANIES_ENABLED && (
       <section style={s.card}>
         <div style={s.cardHead}>
           <Building2 size={22} color="#52fa35" />
@@ -245,6 +246,7 @@ export default function Configuracoes() {
           </form>
         )}
       </section>
+      )}
     </div>
   );
 }

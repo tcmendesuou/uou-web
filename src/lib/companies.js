@@ -4,6 +4,11 @@ import {
 } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 
+// ⛔ Perfil de empresa DESLIGADO por enquanto (decisão de 09/12/2026): sem consultar
+// o Firestore e sem mostrar nada na interface. Para religar: troque para true
+// (e publique as regras de companies / company_* no Firestore antes).
+export const COMPANIES_ENABLED = false;
+
 // ── Cargos da empresa (o que cada um pode fazer será definido depois) ──
 export const COMPANY_ROLES = {
   owner: 'Dono',
@@ -44,6 +49,7 @@ export const companyAuthor = (company) => ({
 
 // Registro interno de atividades da empresa (quem fez o quê e quando)
 export async function logCompanyActivity(companyId, uid, type, extra = {}) {
+  if (!COMPANIES_ENABLED) return;
   try {
     const id = (crypto?.randomUUID?.() || `${Date.now()}${Math.random().toString(36).slice(2)}`).replace(/-/g, '');
     await setDoc(doc(db, 'company_activity', id), {
@@ -105,7 +111,7 @@ export const setActiveCompanyId = (id) => {
 export function useMyCompanies(uid) {
   const [companies, setCompanies] = useState(null); // null = carregando
   useEffect(() => {
-    if (!uid) { setCompanies([]); return undefined; }
+    if (!COMPANIES_ENABLED || !uid) { setCompanies([]); return undefined; }
     const q = query(collection(db, 'companies'), where('memberUids', 'array-contains', uid));
     return onSnapshot(
       q,
@@ -120,7 +126,7 @@ export function useMyCompanies(uid) {
 export function useMyCompanyRequests(uid) {
   const [requests, setRequests] = useState([]);
   useEffect(() => {
-    if (!uid) return undefined;
+    if (!COMPANIES_ENABLED || !uid) return undefined;
     const q = query(collection(db, 'company_requests'), where('uid', '==', uid));
     return onSnapshot(
       q,
@@ -139,7 +145,7 @@ export function useMyCompanyRequests(uid) {
 export function useMyInvites(uid) {
   const [invites, setInvites] = useState([]);
   useEffect(() => {
-    if (!uid) return undefined;
+    if (!COMPANIES_ENABLED || !uid) return undefined;
     const q = query(collection(db, 'company_invites'), where('toUid', '==', uid));
     return onSnapshot(q, (snap) => setInvites(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), () => setInvites([]));
   }, [uid]);
@@ -150,7 +156,7 @@ export function useMyInvites(uid) {
 export function useCompanyInvites(companyId) {
   const [invites, setInvites] = useState([]);
   useEffect(() => {
-    if (!companyId) return undefined;
+    if (!COMPANIES_ENABLED || !companyId) return undefined;
     const q = query(collection(db, 'company_invites'), where('companyId', '==', companyId));
     return onSnapshot(q, (snap) => setInvites(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), () => setInvites([]));
   }, [companyId]);
