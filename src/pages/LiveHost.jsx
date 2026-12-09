@@ -48,6 +48,7 @@ export default function LiveHost() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [panelTab, setPanelTab] = useState('chat');
+  const [guestsOpen, setGuestsOpen] = useState(false);
 
   useEffect(() => {
     if (!uid) return;
@@ -288,15 +289,23 @@ export default function LiveHost() {
           />
         </div>
         {/* Chat com os participantes logo abaixo */}
-        <div style={{ ...styles.pane, display: panelTab === 'chat' ? 'flex' : 'none', flexDirection: 'column', gap: 10 }}>
+        <div style={{ ...styles.pane, display: panelTab === 'chat' ? 'flex' : 'none', flexDirection: 'column', gap: 6 }}>
           <div style={{ flex: 1, minHeight: 0 }}>
             <LiveChat liveId={liveId} userName={me.name} messages={messages} disabled={live.commentsEnabled === false} />
           </div>
           <div style={styles.guestsBox}>
-            {session.status === 'ready' ? (
-              <LiveGuestsPanel liveId={liveId} live={live} hostId={uid} />
-            ) : (
-              <p style={{ ...styles.muted, padding: 14 }}>Os participantes ficam disponíveis quando a transmissão iniciar.</p>
+            <button type="button" style={styles.guestsHead} onClick={() => setGuestsOpen((v) => !v)}>
+              <span>Participantes</span>
+              <span style={{ color: '#888' }}>{guestsOpen ? '▾' : '▸'}</span>
+            </button>
+            {guestsOpen && (
+              <div style={{ maxHeight: 260, overflowY: 'auto' }}>
+                {session.status === 'ready' ? (
+                  <LiveGuestsPanel liveId={liveId} live={live} hostId={uid} />
+                ) : (
+                  <p style={{ ...styles.muted, padding: 14 }}>Os participantes ficam disponíveis quando a transmissão iniciar.</p>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -395,7 +404,8 @@ const styles = {
     padding: '9px 2px',
   }),
   pane: { flex: 1, minHeight: 0 },
-  guestsBox: { flexShrink: 0, maxHeight: '38%', overflowY: 'auto', border: '1px solid #1a1a1a', borderRadius: 12, backgroundColor: '#0d0d0d' },
+  guestsBox: { flexShrink: 0, border: '1px solid #1a1a1a', borderRadius: 12, backgroundColor: '#0d0d0d', overflow: 'hidden' },
+  guestsHead: { width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '11px 14px', border: 'none', background: 'transparent', color: '#f0f0f0', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' },
   centerPage: {
     fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif",
     display: 'flex',
