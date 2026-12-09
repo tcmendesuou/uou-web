@@ -16,6 +16,7 @@ import LiveChat from '../components/LiveChat';
 import BackgroundEffects from '../components/BackgroundEffects';
 import LiveInfoPanel from '../components/LiveInfoPanel';
 import { LiveGuestsPanel } from '../components/LiveGuests';
+import LiveScenes from '../components/LiveScenes';
 import { LiveTopBar, LiveInfo, DrawCountdown, WinnerCard } from '../components/LiveOverlays';
 
 // Recorte do fundo: modelo "selfie_segmenter" (mais preciso que o padrão "landscape")
@@ -30,8 +31,8 @@ const SEGMENTATION_OPTIONS = { smoothingFactor: 0.9, smoothstepMin: 0.45, smooth
 const PANEL_TABS = [
   { id: 'infos', label: 'Infos' },
   { id: 'chat', label: 'Chat' },
+  { id: 'cenas', label: 'Cenas' },
   { id: 'fundos', label: 'Fundos' },
-  { id: 'participantes', label: 'Participantes' },
 ];
 
 export default function LiveHost() {
@@ -282,14 +283,24 @@ export default function LiveHost() {
             onToggleGuestsCompete={() => updateDoc(doc(db, 'lives', liveId), { guestsCompete: !live.guestsCompete }).catch((e) => console.error(e))}
           />
         </div>
-        <div style={{ ...styles.pane, display: panelTab === 'chat' ? 'block' : 'none' }}>
-          <LiveChat liveId={liveId} userName={me.name} messages={messages} disabled={live.commentsEnabled === false} />
+        {/* Chat com os participantes logo abaixo */}
+        <div style={{ ...styles.pane, display: panelTab === 'chat' ? 'flex' : 'none', flexDirection: 'column', gap: 10 }}>
+          <div style={{ flex: 1, minHeight: 0 }}>
+            <LiveChat liveId={liveId} userName={me.name} messages={messages} disabled={live.commentsEnabled === false} />
+          </div>
+          <div style={styles.guestsBox}>
+            {session.status === 'ready' ? (
+              <LiveGuestsPanel liveId={liveId} live={live} hostId={uid} />
+            ) : (
+              <p style={{ ...styles.muted, padding: 14 }}>Os participantes ficam disponíveis quando a transmissão iniciar.</p>
+            )}
+          </div>
         </div>
-        <div style={{ ...styles.pane, display: panelTab === 'participantes' ? 'block' : 'none', overflowY: 'auto' }}>
+        <div style={{ ...styles.pane, display: panelTab === 'cenas' ? 'block' : 'none', overflowY: 'auto' }}>
           {session.status === 'ready' ? (
-            <LiveGuestsPanel liveId={liveId} live={live} hostId={uid} />
+            <LiveScenes uid={uid} />
           ) : (
-            <p style={{ ...styles.muted, padding: 14 }}>Os participantes ficam disponíveis quando a transmissão iniciar.</p>
+            <p style={{ ...styles.muted, padding: 14 }}>As cenas ficam disponíveis quando a câmera iniciar.</p>
           )}
         </div>
         <div style={{ ...styles.pane, display: panelTab === 'fundos' ? 'block' : 'none', overflowY: 'auto' }}>
@@ -380,6 +391,7 @@ const styles = {
     padding: '9px 2px',
   }),
   pane: { flex: 1, minHeight: 0 },
+  guestsBox: { flexShrink: 0, maxHeight: '38%', overflowY: 'auto', border: '1px solid #1a1a1a', borderRadius: 12, backgroundColor: '#0d0d0d' },
   centerPage: {
     fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif",
     display: 'flex',
