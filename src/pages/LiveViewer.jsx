@@ -90,7 +90,7 @@ export default function LiveViewer() {
     return () => clearInterval(id);
   }, [access, liveId, uid]);
 
-  const streamEnabled = ['free', 'preview', 'paid'].includes(access) && status === 'live' && !isOwner;
+  const streamEnabled = ['free', 'preview', 'paid'].includes(access) && status === 'live' && !isOwner && !live?.isFake;
   const session = useLiveSession({
     liveId,
     role: 'viewer',
@@ -228,7 +228,12 @@ export default function LiveViewer() {
         </div>
 
         <div style={styles.stageBox}>
-          {session.status === 'ready' ? (
+          {live.isFake ? (
+            <div style={styles.stageMsg}>
+              <p style={{ color: '#FFD700', fontSize: 26, fontWeight: 800, margin: 0 }}>ESSA LIVE É TESTE</p>
+              <p style={{ color: '#fff', fontSize: 18, fontWeight: 700, margin: '8px 0 0' }}>{live.title}</p>
+            </div>
+          ) : session.status === 'ready' ? (
             <StreamVideo client={session.client}>
               <StreamCall call={session.call}>
                 <LiveStage hostId={live.userId} guestIds={live.guestUids || []} />
