@@ -2,7 +2,7 @@
 // Biblioteca de CENAS do criador (imagens que entram na live no lugar da tela compartilhada).
 // Arquivos ficam no Storage em live_scenes/<uid>/<arquivo>; o nome da cena vai nos metadados.
 // Não usa Firestore (nenhuma regra nova de banco).
-import { ref, uploadBytes, listAll, getMetadata, getDownloadURL, deleteObject } from 'firebase/storage';
+import { ref, uploadBytes, listAll, getMetadata, getDownloadURL, deleteObject, updateMetadata } from 'firebase/storage';
 import { storage } from '../firebase';
 
 export const MAX_SCENE_MB = 10;
@@ -37,6 +37,10 @@ export async function uploadScene(uid, file, name) {
     contentType: file.type,
     customMetadata: { name: (name || file.name).slice(0, 60) },
   });
+}
+
+export async function renameScene(scene, name) {
+  await updateMetadata(ref(storage, scene.path), { customMetadata: { name: name.slice(0, 60) } });
 }
 
 export async function deleteScene(scene) {

@@ -6,9 +6,10 @@ import {
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { db, storage, auth } from '../firebase';
 import { fetchLiveRecordings } from '../lib/stream';
-import { CheckCircle2, Video, MonitorUp, Radio, RefreshCw, Trash2, Send, Scissors, Upload, Film } from 'lucide-react';
+import { CheckCircle2, Video, MonitorUp, Radio, RefreshCw, Trash2, Send, Scissors, Upload, Film, Image as ImageIcon } from 'lucide-react';
 import VideoEditor from '../components/VideoEditor';
 import Panel from '../components/Panel';
+import ScenesLibrary from '../components/ScenesLibrary';
 import { logCompanyActivity } from '../lib/companies';
 
 const CSS = `
@@ -21,6 +22,7 @@ const TABS = [
   { id: 'brutos', label: 'Brutos', icon: Video },
   { id: 'lives', label: 'Lives', icon: Radio },
   { id: 'computador', label: 'Do Computador', icon: MonitorUp },
+  { id: 'cenas', label: 'Cenas', icon: ImageIcon },
 ];
 
 const videoName = (v) => (v.originalName || v.name || v.title || 'Vídeo sem nome').replace(/\.[^.]+$/, '');
@@ -291,7 +293,7 @@ export default function Criar({ company = null }) {
           )}
         </Panel>
 
-        <Panel area="lib" tabs={company ? TABS.filter((t) => t.id !== 'lives') : TABS} activeTab={activeTab} onTab={setActiveTab}>
+        <Panel area="lib" tabs={company ? TABS.filter((t) => t.id !== 'lives' && t.id !== 'cenas') : TABS} activeTab={activeTab} onTab={setActiveTab}>
           {activeTab === 'prontos' && (
             <div>
               {prontos.length === 0 ? (
@@ -385,6 +387,8 @@ export default function Criar({ company = null }) {
               )}
             </div>
           )}
+
+          {activeTab === 'cenas' && !company && <ScenesLibrary uid={uid} />}
 
           {activeTab === 'computador' && (
             <div style={styles.computerTab}>
