@@ -2,11 +2,13 @@
 // Aba "Cenas" do Live Studio: biblioteca de imagens do criador + colocar no ar.
 // Precisa estar dentro de <StreamVideo><StreamCall>.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useCall, TrackType } from '@stream-io/video-react-sdk';
+import { useCall } from '@stream-io/video-react-sdk';
 import { Upload, Search, Trash2, Camera } from 'lucide-react';
 import { listScenes, uploadScene, deleteScene, sceneToStream } from '../lib/scenes';
 
 const GREEN = '#52fa35';
+// Valor do SCREEN_SHARE do GetStream (o enum não é exportado na versão instalada do SDK)
+const SCREEN_SHARE = 3;
 
 export default function LiveScenes({ uid }) {
   const call = useCall();
@@ -38,7 +40,7 @@ export default function LiveScenes({ uid }) {
   const stopCurrent = useCallback(async () => {
     if (current.current) {
       try {
-        if (call?.stopPublish) await call.stopPublish(TrackType.SCREEN_SHARE);
+        if (call?.stopPublish) await call.stopPublish(SCREEN_SHARE);
       } catch (e) {
         console.warn('[cenas] parar:', e?.message);
       }
@@ -49,7 +51,7 @@ export default function LiveScenes({ uid }) {
   }, [call]);
 
   // Ao sair da página, derruba a cena
-  useEffect(() => () => { if (current.current) { try { call?.stopPublish?.(TrackType.SCREEN_SHARE); } catch { /* ok */ } current.current.stop(); } }, [call]);
+  useEffect(() => () => { if (current.current) { try { call?.stopPublish?.(SCREEN_SHARE); } catch { /* ok */ } current.current.stop(); } }, [call]);
 
   const putOnAir = async (scene) => {
     if (!call || busy) return;
@@ -60,7 +62,7 @@ export default function LiveScenes({ uid }) {
       // Se estava compartilhando a tela de verdade, troca pela cena
       try { await call.screenShare.disable(); } catch { /* ok */ }
       const s = await sceneToStream(scene.url);
-      if (call.publish) await call.publish(s.stream, TrackType.SCREEN_SHARE);
+      if (call.publish) await call.publish(s.stream, SCREEN_SHARE);
       else await call.publishScreenShareStream(s.stream);
       current.current = s;
       setActiveId(scene.id);
