@@ -1,8 +1,10 @@
 // src/components/LiveInfoPanel.jsx
 // Aba "Infos" do painel lateral da live: tudo sobre a live num lugar só
 // (status, tempo, espectadores, valores e, nas premiadas, o prêmio e o pote).
-import React from 'react';
-import { Trophy, Users, Clock, Ticket, Tag, CalendarClock, Coins } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { db } from '../firebase';
+import { Trophy, Users, Clock, Ticket, Tag, CalendarClock, Coins, Heart } from 'lucide-react';
 import { brl } from '../lib/liveLogic';
 import { formatClock } from '../lib/liveHooks';
 
@@ -15,8 +17,26 @@ const when = (iso) => {
   return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 };
 
-export default function LiveInfoPanel({ live, clock, remainingSeconds, onToggleGuestsCompete }) {
+// Doações da live em tempo real (lives/{id}/donations) — só doações concluídas
+function useLiveDonations(liveId) {
+  const [list, setList] = useState([]);
+  useEffect(() => {
+    if (!liveId) return undefined;
+    const q = query(collection(db, 'lives', liveId, 'donations'), orderBy('createdAt', 'desc'), limit(200));
+    return onSnapshot(
+      q,
+      (snap) => setList(snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((d) => (d.status || 'succeeded') === 'succeeded')),
+      (err) => console.warn('[Infos] doações:', err?.message)
+    );
+  }, [liveId]);
+  return list;
+}
+
+export default function LiveInfoPanel({ live, liveId, clock, remainingSeconds, onToggleGuestsCompete }) {
+  const donations = useLiveDonations(liveId);
   if (!live) return null;
+  const gross = donations.reduce((t, d) => t + (Number(d.amount) || 0), 0);
+  const net = donations.reduce((t, d) => t + (Number(d.creatorValue) || 0), 0);
   const isLive = live.status === 'live';
   const premium = !!live.isPremium;
   const fromPot = live.prizeSource === 'pot';
@@ -48,6 +68,42 @@ export default function LiveInfoPanel({ live, clock, remainingSeconds, onToggleG
         <Stat icon={Ticket} label="Ingresso" value={live.price ? brl(live.price) : 'Grátis'} />
         {live.category ? <Stat icon={Tag} label="Tema" value={live.category} /> : null}
         {live.scheduledDate ? <Stat icon={CalendarClock} label="Agendada para" value={when(live.scheduledDate)} /> : null}
+      </div>
+
+      <div style={s.moneyBox}>
+        <div style={s.moneyHead}>
+          <Heart size={15} color="#52fa35" />
+          <span style={s.moneyTitle}>Monetização</span>
+        </div>
+        <div style={s.moneyGrid}>
+          <div>
+            <p style={s.statLabel}>Doações (bruto)</p>
+            <p style={s.moneyValue}>{brl(gross)}</p>
+          </div>
+          <div>
+            <p style={s.statLabel}>Você recebe</p>
+            <p style={{ ...s.moneyValue, color: '#52fa35' }}>{brl(net)}</p>
+          </div>
+          <div>
+            <p style={s.statLabel}>Quantidade</p>
+            <p style={s.moneyValue}>{donations.length}</p>
+          </div>
+        </div>
+        {donations.length === 0 ? (
+          <p style={s.note}>Nenhuma doação ainda. Elas aparecem aqui na hora.</p>
+        ) : (
+          <div style={s.donList}>
+            {donations.slice(0, 6).map((d) => (
+              <div key={d.id} style={s.donRow}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <p style={s.donName}>{d.fromUserName || 'Alguém'}</p>
+                  {d.message ? <p style={s.donMsg}>{d.message}</p> : null}
+                </div>
+                <b style={{ color: '#52fa35', fontSize: 13 }}>{brl(d.amount)}</b>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {premium && (
@@ -128,6 +184,15 @@ const s = {
   },
   statLabel: { color: '#777', fontSize: 11, margin: 0 },
   statValue: { color: '#f0f0f0', fontSize: 13, fontWeight: 700, margin: '1px 0 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  moneyBox: { marginTop: 14, padding: 14, borderRadius: 12, border: '1px solid #1a1b22', backgroundColor: '#13141a' },
+  moneyHead: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 },
+  moneyTitle: { color: '#f0f0f0', fontSize: 13, fontWeight: 700 },
+  moneyGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 },
+  moneyValue: { color: '#f0f0f0', fontSize: 15, fontWeight: 800, margin: '2px 0 0 0' },
+  donList: { marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 },
+  donRow: { display: 'flex', alignItems: 'center', gap: 8, paddingTop: 8, borderTop: '1px solid #1a1b22' },
+  donName: { color: '#ddd', fontSize: 12.5, fontWeight: 600, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  donMsg: { color: '#888', fontSize: 11.5, margin: '2px 0 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   prizeBox: {
     marginTop: 14, padding: 14, borderRadius: 12, border: '1px solid rgba(255,215,0,0.35)', backgroundColor: 'rgba(255,215,0,0.05)',
   },

@@ -278,6 +278,7 @@ export default function LiveHost() {
         <div style={{ ...styles.pane, display: panelTab === 'infos' ? 'block' : 'none', overflowY: 'auto' }}>
           <LiveInfoPanel
             live={live}
+            liveId={liveId}
             clock={clock}
             remainingSeconds={remaining}
             onToggleGuestsCompete={() => updateDoc(doc(db, 'lives', liveId), { guestsCompete: !live.guestsCompete }).catch((e) => console.error(e))}
