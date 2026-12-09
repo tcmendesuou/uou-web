@@ -4,7 +4,7 @@
 //   direita: canais recomendados
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { collection, query, where, onSnapshot, getDocs } from 'firebase/firestore';
+import { collection, query, where, orderBy, limit, onSnapshot, getDocs, getDoc, doc } from 'firebase/firestore';
 import {
   Radio, Eye, Trophy, ImageOff, Play, CalendarClock, Check, ChevronLeft, ChevronRight,
   Plane, UtensilsCrossed, Music, Dumbbell, Gamepad2, GraduationCap, Palette, Cpu, Sparkles, X,
@@ -34,6 +34,34 @@ const CATEGORY_STYLE = {
 const fmtWhen = (iso) =>
   iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 
+// ---- datas (fuso de São Paulo = UTC-3, sem horário de verão) ----
+const DAY_NAMES = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+const localDayKey = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
+
+// Próximas lives separadas em faixas: "Começam em breve", "Hoje", "Amanhã" e os dias seguintes.
+function groupUpcoming(list, now) {
+  const soonLimit = now + 3 * 60 * 60 * 1000;
+  const todayKey = localDayKey(now);
+  const tomorrowKey = localDayKey(now + 24 * 60 * 60 * 1000);
+  const groups = [];
+  const byKey = new Map();
+  const push = (key, title, item) => {
+    if (!byKey.has(key)) { const g = { key, title, items: [] }; byKey.set(key, g); groups.push(g); }
+    byKey.get(key).items.push(item);
+  };
+  list.forEach((l) => {
+    const t = new Date(l.scheduledDate).getTime();
+    if (!Number.isFinite(t)) return;
+    if (t <= soonLimit) return push('soon', 'Começam em breve', l);
+    const k = localDayKey(t);
+    if (k === todayKey) return push('today', 'Hoje', l);
+    if (k === tomorrowKey) return push('tomorrow', 'Amanhã', l);
+    const d = new Date(t);
+    return push(k, `${DAY_NAMES[d.getDay()][0].toUpperCase()}${DAY_NAMES[d.getDay()].slice(1)}, ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`, l);
+  });
+  return groups;
+}
+
 export default function Lives() {
   const navigate = useNavigate();
   const myUid = auth.currentUser?.uid;
@@ -47,6 +75,8 @@ export default function Lives() {
   const [bannerIdx, setBannerIdx] = useState(0);
   const [bannerHover, setBannerHover] = useState(false);
   const [showAllChannels, setShowAllChannels] = useState(false);
+  const [showAllFollowing, setShowAllFollowing] = useState(false);
+  const [followedUsers, setFollowedUsers] = useState([]);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60 * 1000); return () => clearInterval(t); }, []);
 
@@ -78,6 +108,17 @@ export default function Lives() {
     }
     return () => { unsubLive(); unsubScheduled(); unsubAccess(); };
   }, [myUid]);
+
+  // Perfis de quem eu sigo (para a lista "Seguindo" ao lado) — até 30
+  useEffect(() => {
+    let alive = true;
+    Promise.all(
+      followingIds.slice(0, 30).map((uid) =>
+        getDoc(doc(db, 'users', uid)).then((s) => (s.exists() ? { id: uid, ...s.data() } : null)).catch(() => null)
+      )
+    ).then((list) => { if (alive) setFollowedUsers(list.filter(Boolean)); });
+    return () => { alive = false; };
+  }, [followingIds]);
 
   const open = (live) => {
     if (live.userId === myUid) navigate(`/transmitir/${live.id}`);
@@ -119,6 +160,17 @@ export default function Lives() {
     const seen = new Set();
     return live.filter((l) => (seen.has(l.userId) ? false : seen.add(l.userId)));
   }, [live]);
+
+  // Seguindo: quem está ao vivo primeiro (mais espectadores), depois os offline
+  const followingList = useMemo(() => {
+    const liveByUser = new Map();
+    live.forEach((l) => { if (!liveByUser.has(l.userId)) liveByUser.set(l.userId, l); });
+    return followedUsers
+      .map((u) => ({ user: u, live: liveByUser.get(u.id) || null }))
+      .sort((a, b) => (b.live?.viewers || 0) - (a.live?.viewers || 0) || (a.live ? -1 : 0) - (b.live ? -1 : 0));
+  }, [followedUsers, live]);
+
+  const upcomingGroups = useMemo(() => groupUpcoming(sched, now), [sched, now]);
 
   const countByCategory = useMemo(() => {
     const map = {};
@@ -252,7 +304,7 @@ export default function Lives() {
                       <button key={c} type="button" className="lv-cat"
                         style={{ ...styles.cat, background: bg, outline: active ? '2px solid #52fa35' : 'none' }}
                         onClick={() => setCategory(active ? '' : c)}>
-                        <Icon size={26} color="#fff" style={{ opacity: 0.9 }} />
+                        <Icon size={18} color="#fff" style={{ opacity: 0.9 }} />
                         <span style={styles.catName}>{c}</span>
                         <span style={styles.catCount}>
                           {n.live > 0 ? `${n.live} ao vivo` : n.soon > 0 ? `${n.soon} programada${n.soon > 1 ? 's' : ''}` : 'Sem lives'}
@@ -279,12 +331,22 @@ export default function Lives() {
                 )}
               </Section>
 
-              {/* 4. Próximas lives (mantém a compra de lives programadas) */}
-              {sched.length > 0 && (
+              {/* 4. Rankings em destaque */}
+              <Rankings />
+
+              {/* 5. Próximas lives, separadas por quando começam (mantém a compra de lives programadas) */}
+              {upcomingGroups.length > 0 && (
                 <Section title="Próximas lives">
-                  <div style={styles.grid}>
-                    {sched.map((l) => <LiveCard key={l.id} {...cardProps(l)} />)}
-                  </div>
+                  {upcomingGroups.map((g) => (
+                    <div key={g.key} style={{ marginBottom: 22 }}>
+                      <h3 style={styles.subTitle}>{g.title}</h3>
+                      <HRow>
+                        {g.items.map((l) => (
+                          <div key={l.id} style={styles.rowItem}><LiveCard {...cardProps(l)} /></div>
+                        ))}
+                      </HRow>
+                    </div>
+                  ))}
                 </Section>
               )}
             </>
@@ -311,6 +373,37 @@ export default function Lives() {
               {channels.length > 8 && (
                 <button type="button" style={styles.more} onClick={() => setShowAllChannels((v) => !v)}>
                   {showAllChannels ? 'Mostrar menos' : 'Mostrar mais'}
+                </button>
+              )}
+            </>
+          )}
+
+          <h3 style={{ ...styles.sideTitle, marginTop: 26 }}>Seguindo</h3>
+          {followingList.length === 0 ? (
+            <p style={styles.muted}>Você ainda não segue ninguém.</p>
+          ) : (
+            <>
+              {(showAllFollowing ? followingList : followingList.slice(0, 8)).map(({ user, live: l }) => (
+                <div
+                  key={user.id}
+                  className="lv-chan"
+                  style={styles.chan}
+                  role="button"
+                  onClick={() => (l ? open(l) : navigate(`/u/${user.id}`))}
+                >
+                  {user.photoURL
+                    ? <img src={user.photoURL} alt="" style={{ ...styles.sideAvatar }} />
+                    : <div style={{ ...styles.sideAvatar }} />}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <p style={styles.chanName}>{user.name || 'Usuário'}</p>
+                    <p style={styles.chanSub}>{l ? (l.category || l.title) : 'Offline'}</p>
+                  </div>
+                  {l && <span style={styles.chanViewers}><span style={styles.redDot} /> {l.viewers || 0}</span>}
+                </div>
+              ))}
+              {followingList.length > 8 && (
+                <button type="button" style={styles.more} onClick={() => setShowAllFollowing((v) => !v)}>
+                  {showAllFollowing ? 'Mostrar menos' : 'Mostrar mais'}
                 </button>
               )}
             </>
@@ -379,6 +472,103 @@ function BannerAction({ live, mine, paid, buying, onOpen, onBuy }) {
     return <button type="button" style={styles.watchBtn} onClick={onBuy} disabled={buying}>{buying ? 'Comprando...' : `Comprar · ${brl(live.price)}`}</button>;
   }
   return <div style={styles.paidTag}><CalendarClock size={15} /> Grátis · aguarde</div>;
+}
+
+// Fileira horizontal com setas (estilo Twitch/Kick)
+function HRow({ children }) {
+  const ref = React.useRef(null);
+  const go = (dir) => ref.current?.scrollBy({ left: dir * 560, behavior: 'smooth' });
+  return (
+    <div style={{ position: 'relative' }}>
+      <div ref={ref} style={styles.hrow}>{children}</div>
+      <button type="button" aria-label="Anterior" style={{ ...styles.hArrow, left: -6 }} onClick={() => go(-1)}><ChevronLeft size={18} /></button>
+      <button type="button" aria-label="Próximo" style={{ ...styles.hArrow, right: -6 }} onClick={() => go(1)}><ChevronRight size={18} /></button>
+    </div>
+  );
+}
+
+// Semana do ranking: começa na segunda 00:00 (São Paulo)
+function weekBounds(nowMs) {
+  const sp = new Date(nowMs - 3 * 60 * 60 * 1000);
+  const dow = sp.getUTCDay();
+  const sinceMon = (dow + 6) % 7;
+  const start = Date.UTC(sp.getUTCFullYear(), sp.getUTCMonth(), sp.getUTCDate() - sinceMon, 3, 0);
+  return { start, reset: start + 7 * 24 * 60 * 60 * 1000 };
+}
+
+// Rankings em destaque: canais mais presenteados e maiores presenteadores da semana.
+// Fonte: extrato (`transactions`) de doações. Para beta; depois vira um agregado no servidor.
+function Rankings() {
+  const navigate = useNavigate();
+  const [data, setData] = useState(null); // null = carregando
+  const { start, reset } = useMemo(() => weekBounds(Date.now()), []);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const snap = await getDocs(query(
+          collection(db, 'transactions'),
+          where('date', '>=', new Date(start).toISOString()),
+          orderBy('date', 'desc'),
+          limit(1000)
+        ));
+        const received = new Map();
+        const sent = new Map();
+        snap.docs.forEach((d) => {
+          const t = d.data();
+          if (t.type === 'donation_received') received.set(t.userId, (received.get(t.userId) || 0) + (Number(t.amountBruto ?? t.amount) || 0));
+          if (t.type === 'donation_sent') sent.set(t.userId, (sent.get(t.userId) || 0) + (Number(t.amount) || 0));
+        });
+        const top = (m) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+        const rows = { channels: top(received), givers: top(sent) };
+        const ids = [...new Set([...rows.channels, ...rows.givers].map(([id]) => id))];
+        const users = {};
+        await Promise.all(ids.map((id) => getDoc(doc(db, 'users', id)).then((s) => { if (s.exists()) users[id] = s.data(); }).catch(() => {})));
+        if (alive) setData({ ...rows, users });
+      } catch (err) {
+        console.error('[Lives] erro ao carregar rankings:', err);
+        if (alive) setData({ channels: [], givers: [], users: {} });
+      }
+    })();
+    return () => { alive = false; };
+  }, [start]);
+
+  const left = Math.max(reset - Date.now(), 0);
+  const days = Math.floor(left / 86400000);
+  const hours = Math.floor((left % 86400000) / 3600000);
+  const resetText = `O ranking reseta em ${days} dia${days === 1 ? '' : 's'} e ${hours} hora${hours === 1 ? '' : 's'}`;
+
+  const Card = ({ title, rows }) => (
+    <div style={styles.rankCard}>
+      <p style={styles.rankTitle}>{title}</p>
+      <p style={styles.rankSub}>{resetText}</p>
+      {data === null ? (
+        <p style={styles.muted}>Carregando...</p>
+      ) : rows.length === 0 ? (
+        <p style={{ ...styles.muted, padding: '14px 0' }}>Ainda sem doações esta semana.</p>
+      ) : rows.map(([id, total], i) => {
+        const u = data.users[id] || {};
+        return (
+          <div key={id} style={styles.rankRow} role="button" onClick={() => navigate(`/u/${id}`)}>
+            <span style={styles.rankPos(i)}>{i + 1}</span>
+            {u.photoURL ? <img src={u.photoURL} alt="" style={styles.sideAvatar} /> : <div style={styles.sideAvatar} />}
+            <span style={styles.rankName}>{u.name || 'Usuário'}</span>
+            <span style={styles.rankValue}>{brl(total)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <Section title="Rankings em destaque">
+      <div style={styles.rankGrid}>
+        <Card title="Canais mais presenteados desta semana" rows={data?.channels || []} />
+        <Card title="Top presenteadores da semana" rows={data?.givers || []} />
+      </div>
+    </Section>
+  );
 }
 
 function LiveCard({ live, mine, paid, buying, onOpen, onBuy }) {
@@ -472,19 +662,31 @@ const styles = {
   cardTag: { display: 'inline-flex', alignItems: 'center', gap: 5, color: '#52fa35', fontSize: 12, fontWeight: 700 },
   buyBtn: { width: '100%', border: 'none', borderRadius: 18, padding: '9px 0', backgroundColor: '#fff', color: '#000', fontSize: 13, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit' },
 
-  catGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 12 },
-  cat: { border: 'none', borderRadius: 12, padding: '16px 14px', height: 110, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'flex-start', cursor: 'pointer', fontFamily: 'inherit', color: '#fff', textAlign: 'left', transition: 'transform .15s' },
-  catName: { fontSize: 15, fontWeight: 800 },
-  catCount: { fontSize: 12, color: 'rgba(255,255,255,0.8)' },
+  catGrid: { display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(92px, 1fr)', gap: 8, overflowX: 'auto', paddingBottom: 2 },
+  cat: { border: 'none', borderRadius: 10, padding: '10px 10px', height: 68, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'flex-start', cursor: 'pointer', fontFamily: 'inherit', color: '#fff', textAlign: 'left', transition: 'transform .15s' },
+  catName: { fontSize: 12, fontWeight: 800 },
+  catCount: { fontSize: 10, color: 'rgba(255,255,255,0.8)' },
   filterHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   clear: { display: 'flex', alignItems: 'center', gap: 5, background: 'none', border: '1px solid #2a2a2a', color: '#bbb', borderRadius: 16, padding: '5px 12px', fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' },
 
-  side: { alignSelf: 'start', position: 'sticky', top: 16, paddingTop: 4 },
+  side: { alignSelf: 'start', position: 'sticky', top: 16, paddingTop: 4, maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', scrollbarWidth: 'thin' },
   sideTitle: { fontSize: 13, fontWeight: 800, letterSpacing: 0.6, textTransform: 'uppercase', color: '#cfcfd6', margin: '0 0 10px' },
   chan: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 8px', borderRadius: 10, cursor: 'pointer' },
   chanName: { margin: 0, fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   chanSub: { margin: '2px 0 0', color: '#8a8a95', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   chanViewers: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#ddd' },
   redDot: { width: 8, height: 8, borderRadius: '50%', backgroundColor: '#e5303a' },
+  sideAvatar: { width: 36, height: 36, borderRadius: '50%', objectFit: 'cover', flexShrink: 0, border: '2px solid #1f1f1f', backgroundColor: '#2a2a2a' },
+  hrow: { display: 'flex', gap: 16, overflowX: 'auto', scrollSnapType: 'x proximity', paddingBottom: 6, scrollbarWidth: 'none' },
+  rowItem: { flex: '0 0 250px', scrollSnapAlign: 'start' },
+  hArrow: { position: 'absolute', top: 54, width: 32, height: 32, borderRadius: '50%', border: 'none', backgroundColor: 'rgba(0,0,0,0.7)', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2 },
+  rankGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 },
+  rankCard: { backgroundColor: '#0d0d0d', border: '1px solid #1a1a1a', borderRadius: 12, padding: '16px 18px' },
+  rankTitle: { margin: 0, fontSize: 15, fontWeight: 800 },
+  rankSub: { margin: '4px 0 10px', color: '#8a8a95', fontSize: 12 },
+  rankRow: { display: 'flex', alignItems: 'center', gap: 12, padding: '9px 4px', borderTop: '1px solid #151515', cursor: 'pointer' },
+  rankPos: (i) => ({ width: 22, height: 22, borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 800, color: '#000', backgroundColor: ['#f5c542', '#c0c6cf', '#cd7f32'][i] || '#2a2a2a', ...(i > 2 ? { color: '#ddd' } : {}) }),
+  rankName: { flex: 1, fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  rankValue: { fontSize: 13, fontWeight: 800 },
   more: { background: 'none', border: 'none', color: '#52fa35', fontSize: 13, fontWeight: 700, cursor: 'pointer', padding: '10px 8px', fontFamily: 'inherit' },
 };
