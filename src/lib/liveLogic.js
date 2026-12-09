@@ -8,8 +8,10 @@ import {
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, auth, storage } from '../firebase';
+import { getFinanceRules, calcLiveShares } from './financeRules';
 
-export const DEFAULT_LIVE_CONFIG = { impostoPercent: 15, estruturaPercent: 5, uouPercent: 30 };
+// Mesmos percentuais do app (Livro de Regras: settings/financeConfig). Sem imposto separado.
+export const DEFAULT_LIVE_CONFIG = { estruturaPercent: 10, uouPercent: 20 };
 
 export const LIVE_CATEGORIES = [
   'Turismo', 'Culinária', 'Música', 'Esportes', 'Games',
@@ -38,20 +40,17 @@ export const parseMoney = (text) => {
 
 export async function getLiveConfig() {
   try {
-    const snap = await getDoc(doc(db, 'settings', 'liveConfig'));
-    return snap.exists() ? { ...DEFAULT_LIVE_CONFIG, ...snap.data() } : DEFAULT_LIVE_CONFIG;
+    const rules = await getFinanceRules();
+    return { ...DEFAULT_LIVE_CONFIG, ...rules.live };
   } catch {
     return DEFAULT_LIVE_CONFIG;
   }
 }
 
+// Mesma conta do app (calcLiveShares): estrutura → UOU → criador.
 export function calcShares(price, config) {
-  const imposto = price * (config.impostoPercent / 100);
-  const estrutura = price * (config.estruturaPercent / 100);
-  const liquido = price - imposto - estrutura;
-  const creatorValue = liquido * ((100 - config.uouPercent) / 100);
-  const uouValue = liquido - creatorValue;
-  return { imposto, estrutura, liquido, creatorValue, uouValue };
+  const { estrutura, disponivel, uou, creator } = calcLiveShares(price, config);
+  return { imposto: 0, estrutura, liquido: disponivel, creatorValue: creator, uouValue: uou };
 }
 
 export const isVideoUrl = (url) =>
@@ -85,81 +84,107 @@ export async function markPreviewed(liveId, uid) {
 export async function payForLive({ liveId, liveTitle, liveOwnerId }) {
   const uid = auth.currentUser.uid;
 
-  // Dado mais fresco possível (preço e se é premiada)
-  const liveSnap = await getDoc(doc(db, 'lives', liveId));
-  const live = liveSnap.data();
-  if (!live || live.status === 'ended') throw new Error('Esta live já foi encerrada.');
-  const price = live.price || 0;
-  const isPremiumLive = !!live.isPremium;
+  // Regras de partilha (mesmas do app) lidas fora da transação
+  const rules = await getFinanceRules();
 
-  const userSnap = await getDoc(doc(db, 'users', uid));
-  if (!userSnap.exists()) throw new Error('Usuário não encontrado.');
-  const viewerData = userSnap.data();
-  const wallet = viewerData?.wallet || 0;
-  if (wallet < price) return { ok: false, reason: 'insufficient', wallet, price };
+  // Transação igual à do app: cada movimento de dinheiro nasce junto com um
+  // comprovante em wallet_operations (id fixo = sem cobrança em dobro) —
+  // é o que as regras do Firestore exigem para aceitar a mudança de saldo.
+  const entryOpId = `live_entry_${liveId}_${uid}`;
 
-  const config = await getLiveConfig();
-  const { creatorValue, uouValue } = calcShares(price, config);
-  const title = liveTitle || live.title;
-  const ownerId = liveOwnerId || live.userId;
+  let result;
+  try {
+    result = await runTransaction(db, async (tx) => {
+      const userRef = doc(db, 'users', uid);
+      const liveRef = doc(db, 'lives', liveId);
+      const accessDoc = accessRef(liveId, uid);
 
-  // Debita o espectador
-  await updateDoc(doc(db, 'users', uid), { wallet: increment(-price) });
+      // Leituras antes de qualquer escrita
+      const userSnap = await tx.get(userRef);
+      const liveSnap = await tx.get(liveRef);
+      const accessSnap = await tx.get(accessDoc);
 
-  // Em live premiada o valor do criador fica reservado no pote da live até o
-  // acerto final; em live normal vai direto para a carteira dele.
-  if (isPremiumLive) {
-    await updateDoc(doc(db, 'lives', liveId), { potBalance: increment(creatorValue) });
-  } else {
-    await updateDoc(doc(db, 'users', ownerId), { wallet: increment(creatorValue) });
+      if (!liveSnap.exists() || liveSnap.data().status === 'ended') throw new Error('Esta live já foi encerrada.');
+      if (!userSnap.exists()) throw new Error('Usuário não encontrado.');
+      if (accessSnap.exists() && accessSnap.data().hasPaid === true) return { alreadyPaid: true };
+
+      const live = liveSnap.data();
+      const price = Number(live.price) || 0;
+      const isPremiumLive = !!live.isPremium;
+      const creatorId = live.userId || liveOwnerId;
+      const { creator: creatorValue, uou: uouValue } = calcLiveShares(price, rules.live);
+      const wallet = Number(userSnap.data()?.wallet) || 0;
+
+      if (price > 0 && wallet < price) return { insufficient: true, wallet, price };
+
+      // Comprovante sempre (inclusive live grátis, amount 0): o live_access pago exige payOpId.
+      tx.set(doc(db, 'wallet_operations', entryOpId), {
+        type: 'live_entry',
+        userId: uid,
+        amount: price,
+        liveId,
+        creatorId: creatorId || null,
+        creatorValue: price > 0 ? creatorValue : 0,
+        createdAt: new Date().toISOString(),
+        ...(creatorId ? { toUserId: creatorId } : {}),
+      });
+
+      if (price > 0) {
+        tx.update(userRef, { wallet: wallet - price, walletOpId: entryOpId });
+        if (creatorValue > 0 && creatorId) {
+          // Premiada: o valor do criador fica no pote da live até o acerto final.
+          if (isPremiumLive) tx.update(liveRef, { potBalance: increment(creatorValue), potOpId: entryOpId });
+          else tx.update(doc(db, 'users', creatorId), { wallet: increment(creatorValue), walletOpId: entryOpId });
+        }
+      }
+
+      tx.set(accessDoc, {
+        hasPreviewed: true,
+        hasPaid: true,
+        payOpId: entryOpId,
+        liveId,
+        userId: uid,
+        paidAt: new Date().toISOString(),
+      });
+
+      return {
+        price, creatorValue, uouValue, isPremiumLive, creatorId,
+        title: liveTitle || live.title,
+        viewerName: userSnap.data()?.name || 'Usuário',
+        viewerPhoto: userSnap.data()?.photoURL || null,
+      };
+    });
+  } catch (err) {
+    console.error('[liveLogic] payForLive falhou:', err?.code, err?.message, err);
+    throw err;
   }
 
-  const now = () => new Date().toISOString();
+  if (result.insufficient) return { ok: false, reason: 'insufficient', wallet: result.wallet, price: result.price };
+  if (result.alreadyPaid) return { ok: true };
 
-  await addDoc(collection(db, 'transactions'), {
-    userId: uid,
-    type: 'live_entry',
-    description: `Entrada na live: ${title}`,
-    amount: price,
-    liveId,
-    date: now(),
-  });
-
-  await addDoc(collection(db, 'transactions'), {
-    userId: ownerId,
-    type: 'live_revenue',
-    description: `Receita da live: ${title}`,
-    amount: creatorValue,
-    amountBruto: price,
-    uouFee: uouValue,
-    liveId,
-    fromUserId: uid,
-    visibleInPersonalExtract: !isPremiumLive,
-    date: now(),
-  });
-
-  await addDoc(collection(db, 'notifications'), {
-    userId: ownerId,
-    type: 'live_payment',
-    message: isPremiumLive
-      ? `entrou na sua live e pagou ${brl(price)} (${brl(creatorValue)} reservado na Carteira da Live)`
-      : `entrou na sua live e pagou ${brl(price)} (você recebe ${brl(creatorValue)})`,
-    fromUserId: uid,
-    fromUserName: viewerData?.name || 'Usuário',
-    fromUserPhoto: viewerData?.photoURL || null,
-    liveId,
-    amount: creatorValue,
-    read: false,
-    createdAt: now(),
-  });
-
-  await setDoc(accessRef(liveId, uid), {
-    hasPreviewed: true,
-    hasPaid: true,
-    liveId,
-    userId: uid,
-    paidAt: now(),
-  });
+  // Registros pós-pagamento (extrato e aviso ao criador): se falharem, o acesso já está pago.
+  if (result.price > 0 && result.creatorId) {
+    const now = () => new Date().toISOString();
+    const { price, creatorValue, uouValue, isPremiumLive, creatorId, title } = result;
+    addDoc(collection(db, 'transactions'), {
+      userId: uid, type: 'live_entry', description: `Entrada na live: ${title}`,
+      amount: price, liveId, date: now(),
+    }).catch(() => {});
+    addDoc(collection(db, 'transactions'), {
+      userId: creatorId, type: 'live_revenue', description: `Receita da live: ${title}`,
+      amount: creatorValue, amountBruto: price, uouFee: uouValue, liveId, fromUserId: uid,
+      visibleInPersonalExtract: !isPremiumLive, date: now(),
+    }).catch(() => {});
+    addDoc(collection(db, 'notifications'), {
+      userId: creatorId,
+      type: 'live_payment',
+      message: isPremiumLive
+        ? `entrou na sua live e pagou ${brl(price)} (${brl(creatorValue)} reservado na Carteira da Live)`
+        : `entrou na sua live e pagou ${brl(price)} (você recebe ${brl(creatorValue)})`,
+      fromUserId: uid, fromUserName: result.viewerName, fromUserPhoto: result.viewerPhoto,
+      liveId, amount: creatorValue, read: false, createdAt: now(),
+    }).catch(() => {});
+  }
 
   return { ok: true };
 }
