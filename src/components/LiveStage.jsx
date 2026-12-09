@@ -1,7 +1,7 @@
 // src/components/LiveStage.jsx
 // Vídeo da live (espectador e criador) + botões de controle do criador.
 // Precisa estar dentro de <StreamVideo><StreamCall>.
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import {
   ParticipantView,
   useCallStateHooks,
@@ -14,6 +14,7 @@ import '@stream-io/video-react-sdk/dist/css/styles.css';
 import {
   Mic, MicOff, Video, VideoOff, ScreenShare, ScreenShareOff, Radio, Square, X, VideoOff as NoVideo,
 } from 'lucide-react';
+import { micMixer } from '../lib/micMixer';
 
 const GREEN = '#52fa35';
 
@@ -114,6 +115,8 @@ export function HostControls({ isBackstage, busy, onGoLive, onEnd, onCancel }) {
   const { isEnabled: micOn } = useMicrophoneState();
   const { isEnabled: camOn } = useCameraState();
   const { isEnabled: sharingOn } = useScreenShareState();
+  const mixer = useSyncExternalStore(micMixer.subscribe, micMixer.getSnapshot);
+  const micShown = mixer.active ? !mixer.muted : micOn; // com o mixer ativo, o mudo é do mixer
   const [shareError, setShareError] = useState('');
 
   const safe = async (fn, label) => {
@@ -156,11 +159,11 @@ export function HostControls({ isBackstage, busy, onGoLive, onEnd, onCancel }) {
       <div style={styles.controls}>
         <button
           type="button"
-          style={styles.round(!micOn)}
-          onClick={() => safe(() => call.microphone.toggle(), 'microfone')}
-          title={micOn ? 'Desligar microfone' : 'Ligar microfone'}
+          style={styles.round(!micShown)}
+          onClick={() => (mixer.active ? micMixer.toggleMute() : safe(() => call.microphone.toggle(), 'microfone'))}
+          title={micShown ? 'Desligar microfone' : 'Ligar microfone'}
         >
-          {micOn ? <Mic size={22} /> : <MicOff size={22} />}
+          {micShown ? <Mic size={22} /> : <MicOff size={22} />}
         </button>
 
         <button

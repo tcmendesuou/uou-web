@@ -17,6 +17,7 @@ import BackgroundEffects from '../components/BackgroundEffects';
 import LiveInfoPanel from '../components/LiveInfoPanel';
 import { LiveGuestsPanel } from '../components/LiveGuests';
 import LiveScenes from '../components/LiveScenes';
+import MicMixer from '../components/MicMixer';
 import { LiveTopBar, LiveInfo, DrawCountdown, WinnerCard } from '../components/LiveOverlays';
 
 // Recorte do fundo: modelo "selfie_segmenter" (mais preciso que o padrão "landscape")
@@ -254,6 +255,8 @@ export default function LiveHost() {
         <LiveTopBar remainingSeconds={remaining} viewers={live.viewers} backstage={isBackstage} />
 
         {body}
+
+        {session.status === 'ready' && <MicMixer />}
 
         {session.deviceError && <p style={styles.error}>{session.deviceError}</p>}
         {notice && <p style={styles.error}>{notice}</p>}
