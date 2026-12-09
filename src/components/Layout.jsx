@@ -23,7 +23,7 @@ const USER_MENU = [
 // ✅ Abas do modo Criador de Conteúdo (trocam quando o toggle é ativado)
 const CREATOR_MENU = [
   { path: '/', icon: LayoutDashboard, label: 'Dashboard', end: true },
-  { path: '/postar', icon: PlusCircle, label: 'Criar' },
+  { path: '/postar', icon: Clapperboard, label: 'Studio' },
   { path: '/criar', icon: Film, label: 'Editar' },
 ];
 

@@ -12,6 +12,10 @@ import { companyAuthor, logCompanyActivity } from '../lib/companies';
 
 const MAX_MEDIA = 3;
 
+// Posts DESLIGADOS no web por enquanto (decisão de 09/12/2026): o Studio só cria lives.
+// Para religar os posts: troque para true.
+const POSTS_ENABLED = false;
+
 export default function Postar({ company = null }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -19,9 +23,9 @@ export default function Postar({ company = null }) {
   // Storage — só falta a legenda, sem passar pelo picker/upload de novo.
   const readyVideo = location.state?.readyVideo || null;
   // ✅ Alternância Post | Live (a Live é criada aqui, no modo Criador)
-  const [mode, setMode] = useState('post');
+  const [mode, setMode] = useState(POSTS_ENABLED ? 'post' : 'live');
 
-  if (readyVideo) {
+  if (POSTS_ENABLED && readyVideo) {
     return <PostarVideoPronto video={readyVideo} company={company} onDone={() => (company ? navigate('/empresa/posts', { state: { tab: 'publicados' } }) : navigate('/'))} />;
   }
 
@@ -30,6 +34,7 @@ export default function Postar({ company = null }) {
 
   return (
     <div>
+      {POSTS_ENABLED && (
       <div style={styles.modeTabs}>
         <button type="button" style={styles.modeTab(mode === 'post')} onClick={() => setMode('post')}>
           <Images size={16} /> Post
@@ -38,6 +43,7 @@ export default function Postar({ company = null }) {
           <Radio size={16} /> Live
         </button>
       </div>
+      )}
 
       {mode === 'post' ? (
         <PostarNovo />

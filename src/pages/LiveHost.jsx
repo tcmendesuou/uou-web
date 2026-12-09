@@ -325,7 +325,7 @@ function Message({ text }) {
     <div style={styles.centerPage}>
       <div style={styles.msgBox}>
         <p style={styles.muted}>{text}</p>
-        <Link to="/postar" style={styles.link}>Voltar para Postar</Link>
+        <Link to="/postar" style={styles.link}>Voltar para o Studio</Link>
       </div>
     </div>
   );
