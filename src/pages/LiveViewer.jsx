@@ -15,6 +15,7 @@ import { LiveStage } from '../components/LiveStage';
 import { GuestViewerBar } from '../components/LiveGuests';
 import LiveChat from '../components/LiveChat';
 import ReportModal from '../components/ReportModal';
+import AdSlot from '../components/AdSlot';
 import { LiveTopBar, LiveInfo, DrawCountdown, WinnerCard } from '../components/LiveOverlays';
 
 export default function LiveViewer() {
@@ -260,13 +261,18 @@ export default function LiveViewer() {
           <WinnerCard name={live.winnerName} />
         </div>
 
+        <AdSlot slot="below_video" />
+
         <LiveInfo live={live} clock={clock} />
       </div>
 
       <ReportModal visible={reportOpen} onClose={() => setReportOpen(false)} target={{ type: 'live', id: liveId, ownerId: live.userId }} />
 
       <div style={styles.chatCol}>
-        <LiveChat liveId={liveId} userName={me.name} messages={messages} disabled={live.commentsEnabled === false} />
+        <AdSlot slot="chat_top" />
+        <div style={{ flex: 1, minHeight: 0 }}>
+          <LiveChat liveId={liveId} userName={me.name} messages={messages} disabled={live.commentsEnabled === false} />
+        </div>
       </div>
     </div>
   );
@@ -332,7 +338,7 @@ const styles = {
     padding: 20,
     textAlign: 'center',
   },
-  chatCol: { minHeight: 0 },
+  chatCol: { minHeight: 0, display: 'flex', flexDirection: 'column' },
   previewBadge: {
     position: 'absolute',
     top: 14,
