@@ -15,8 +15,9 @@ export default function TicketModal({ visible, onClose, live, onPaid }) {
   const [pix, setPix] = useState(null);
   const [copied, setCopied] = useState(false);
   const pollRef = useRef(null);
+  const autoTried = useRef(false);
 
-  const reset = () => { setStep('start'); setPix(null); setError(''); setBusy(false); setCopied(false); };
+  const reset = () => { setStep('start'); setPix(null); setError(''); setBusy(false); setCopied(false); autoTried.current = false; };
   const close = () => { clearInterval(pollRef.current); reset(); onClose(); };
 
   useEffect(() => () => clearInterval(pollRef.current), []);
@@ -49,10 +50,8 @@ export default function TicketModal({ visible, onClose, live, onPaid }) {
     return () => clearInterval(pollRef.current);
   }, [step, pix]);
 
-  if (!visible || !live) return null;
-
   const generate = async () => {
-    if (busy) return;
+    if (busy || !live?.id) return;
     setBusy(true);
     setError('');
     try {
@@ -87,6 +86,17 @@ export default function TicketModal({ visible, onClose, live, onPaid }) {
     }
   };
 
+  // Gera o Pix assim que a janela abre (um clique a menos). Se falhar, o botão vira "Tentar de novo".
+  useEffect(() => {
+    if (visible && live?.id && step === 'start' && !autoTried.current) {
+      autoTried.current = true;
+      generate();
+    }
+    if (!visible) autoTried.current = false;
+  }, [visible, live?.id, step]);
+
+  if (!visible || !live) return null;
+
   return (
     <div style={s.overlay} onClick={close}>
       <div style={s.box} onClick={(e) => e.stopPropagation()}>
@@ -103,7 +113,7 @@ export default function TicketModal({ visible, onClose, live, onPaid }) {
             <p style={s.hint}>O pagamento é feito por Pix. A entrada é liberada assim que for confirmado.</p>
             {error && <p style={s.error}>{error}</p>}
             <button type="button" style={s.primary(!busy)} onClick={generate} disabled={busy}>
-              {busy ? 'Gerando Pix…' : `Pagar ${brl(live.price)} com Pix`}
+              {busy ? 'Gerando Pix…' : error ? 'Tentar de novo' : `Pagar ${brl(live.price)} com Pix`}
             </button>
           </>
         )}
