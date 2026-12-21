@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import { StreamVideo, StreamCall } from '@stream-io/video-react-sdk';
-import { ArrowLeft, Lock, CalendarClock, RadioTower, Flag, Heart } from 'lucide-react';
+import { ArrowLeft, Lock, CalendarClock, RadioTower, Flag } from 'lucide-react';
 import { db, auth } from '../firebase';
 import { useLiveSession } from '../lib/stream';
 import { useLiveDoc, useLiveMessages, usePrizeClock, useRemainingSeconds } from '../lib/liveHooks';
@@ -216,8 +216,8 @@ export default function LiveViewer() {
             <LiveTopBar remainingSeconds={remaining} viewers={live.viewers} />
           </div>
           {creatorMp && (
-            <button type="button" style={styles.donateBtn} onClick={() => setDonateOpen(true)}>
-              <Heart size={16} /> Doar
+            <button type="button" style={styles.donateBtn} onClick={() => setDonateOpen(true)} aria-label="Doar para o criador" title="Doar">
+              <img src="/donor-button.png" alt="" style={styles.donateImg} />
             </button>
           )}
           <button type="button" style={styles.back} onClick={() => setReportOpen(true)} aria-label="Denunciar live" title="Denunciar live">
@@ -325,22 +325,18 @@ const styles = {
     cursor: 'pointer',
     marginBottom: 10,
   },
+  // Arte do botão de doar (a mesma do app): imagem redonda, sem borda nem fundo por cima
   donateBtn: {
-    height: 38,
-    display: 'flex',
-    alignItems: 'center',
-    gap: 6,
-    padding: '0 14px',
+    width: 44,
+    height: 44,
+    padding: 0,
     marginBottom: 10,
-    borderRadius: 10,
-    border: '1px solid #52fa35',
-    backgroundColor: 'rgba(82, 250, 53, 0.1)',
-    color: '#52fa35',
-    fontSize: 13,
-    fontWeight: 700,
-    fontFamily: 'inherit',
+    border: 'none',
+    background: 'transparent',
     cursor: 'pointer',
+    flexShrink: 0,
   },
+  donateImg: { width: '100%', height: '100%', objectFit: 'contain', display: 'block' },
   stageBox: { position: 'relative', flex: 1, minHeight: 0, borderRadius: 14, overflow: 'hidden', backgroundColor: '#000' },
   stageMsg: {
     position: 'absolute',
