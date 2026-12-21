@@ -151,7 +151,7 @@ export default function Carteira() {
                   <p style={styles.txDescription}>{tx.description || TYPE_LABELS[tx.type] || tx.type}</p>
                   <p style={styles.txDate}>
                     {new Date(tx.date).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })}
-                    {PIX_HISTORY_TYPES.includes(tx.type) ? ' · via Pix, não altera o saldo' : ''}
+                    {PIX_HISTORY_TYPES.includes(tx.type) || tx.provider === 'mercadopago' ? ' · via Pix, não altera o saldo' : ''}
                   </p>
                 </div>
                 <span style={{ ...styles.txAmount, color: positive ? '#52fa35' : '#ff5252' }}>

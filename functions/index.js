@@ -295,6 +295,49 @@ async function finalizeDonation(opId) {
   return done;
 }
 
+// Confirma o pagamento de um ingresso (idempotente): libera o acesso e registra extrato e aviso.
+async function finalizeTicket(opId) {
+  const payRef = db.doc(`mp_payments/${opId}`);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(payRef);
+    if (!snap.exists) return false;
+    const p = snap.data();
+    if (p.finalizedAt) return false; // já processado
+    const nowIso = new Date().toISOString();
+    tx.update(payRef, { status: 'approved', finalizedAt: nowIso });
+    tx.set(db.doc(`live_access/${p.liveId}_${p.fromUserId}`), {
+      hasPreviewed: true,
+      hasPaid: true,
+      payOpId: opId,
+      liveId: p.liveId,
+      userId: p.fromUserId,
+      paidAt: nowIso,
+      provider: 'mercadopago',
+    }, { merge: true });
+    tx.set(db.collection('transactions').doc(), {
+      userId: p.fromUserId, type: 'live_entry', description: `Entrada na live: ${p.liveTitle || ''}`.trim(),
+      amount: p.amount, liveId: p.liveId, provider: 'mercadopago', date: nowIso,
+    });
+    tx.set(db.collection('transactions').doc(), {
+      userId: p.toUserId, type: 'live_revenue', description: `Receita da live: ${p.liveTitle || ''}`.trim(),
+      amount: p.creatorValue, amountBruto: p.amount, uouFee: p.commission, liveId: p.liveId,
+      fromUserId: p.fromUserId, provider: 'mercadopago', visibleInPersonalExtract: true, date: nowIso,
+    });
+    tx.set(db.collection('notifications').doc(), {
+      userId: p.toUserId, type: 'live_payment',
+      message: `entrou na sua live e pagou ${p.amount.toFixed(2).replace('.', ',')} (você recebe ${p.creatorValue.toFixed(2).replace('.', ',')})`,
+      fromUserId: p.fromUserId, fromUserName: p.fromUserName || 'Usuário', fromUserPhoto: p.fromUserPhoto || '',
+      liveId: p.liveId, amount: p.creatorValue, read: false, createdAt: nowIso,
+    });
+    return true;
+  });
+}
+
+// Confirma um pagamento conforme o tipo (doação ou ingresso)
+function finalizeByKind(p, opId) {
+  return p.kind === 'live_ticket' ? finalizeTicket(opId) : finalizeDonation(opId);
+}
+
 // 5) O espectador pede o Pix de uma doação.
 exports.mpCreatePixDonation = onCall({ secrets: [MP_CLIENT_SECRET, MP_TEST_ACCESS_TOKEN] }, async (request) => {
   const uid = request.auth?.uid;
@@ -398,6 +441,101 @@ exports.mpCreatePixDonation = onCall({ secrets: [MP_CLIENT_SECRET, MP_TEST_ACCES
   };
 });
 
+// 5b) O espectador pede o Pix do ingresso de uma live paga.
+exports.mpCreatePixLiveTicket = onCall({ secrets: [MP_CLIENT_SECRET, MP_TEST_ACCESS_TOKEN] }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta.');
+  const liveId = String(request.data?.liveId || '');
+  if (!liveId) throw new HttpsError('invalid-argument', 'Live inválida.');
+
+  const liveSnap = await db.doc(`lives/${liveId}`).get();
+  if (!liveSnap.exists) throw new HttpsError('not-found', 'Live não encontrada.');
+  const live = liveSnap.data();
+  if (live.status === 'ended') throw new HttpsError('failed-precondition', 'Esta live já foi encerrada.');
+  if (live.isPremium) throw new HttpsError('failed-precondition', 'Lives premiadas estão indisponíveis no momento.');
+  const price = roundCents(Number(live.price) || 0);
+  if (price <= 0) throw new HttpsError('failed-precondition', 'Esta live é gratuita.');
+  const creatorId = live.userId;
+  if (!creatorId || creatorId === uid) throw new HttpsError('failed-precondition', 'Você não pode comprar a sua própria live.');
+
+  const accessSnap = await db.doc(`live_access/${liveId}_${uid}`).get();
+  if (accessSnap.exists && accessSnap.data().hasPaid === true) return { alreadyPaid: true };
+
+  const seller = await getSellerAccess(creatorId);
+  if (!seller) throw new HttpsError('failed-precondition', 'Este criador ainda não recebe pagamentos.');
+
+  // Trava de ambiente: sandbox só com conta de teste; produção só com conta real.
+  const testSeller = isTestAccount(seller.account);
+  const mode = MP_MODE.value();
+  if ((mode === 'sandbox' && !testSeller) || (mode === 'production' && testSeller)) {
+    console.error('[mpCreatePixLiveTicket] bloqueado: conta incompatível com o modo', mode, creatorId);
+    throw new HttpsError('failed-precondition', 'Pagamentos indisponíveis no momento.');
+  }
+
+  const rules = await loadRules(db);
+  const calc = commissionFor('live', price, rules);
+  if (calc.total <= 0 || calc.total >= price) {
+    throw new HttpsError('failed-precondition', 'Não foi possível calcular o valor desta live.');
+  }
+
+  const userSnap = await db.doc(`users/${uid}`).get();
+  const u = userSnap.exists ? userSnap.data() : {};
+  const fromUserName = u.name || 'Usuário';
+  const payerEmail = request.auth.token.email || u.email;
+  if (!payerEmail) throw new HttpsError('failed-precondition', 'Sua conta não tem e-mail cadastrado.');
+  const opId = crypto.randomUUID().replace(/-/g, '');
+
+  const body = {
+    transaction_amount: price,
+    description: `Ingresso: ${String(live.title || '').slice(0, 60)}`,
+    payment_method_id: 'pix',
+    payer: { email: payerEmail, first_name: String(fromUserName).split(' ')[0] },
+    application_fee: calc.total,
+    external_reference: opId,
+    date_of_expiration: pixExpiry(PIX_MINUTES),
+  };
+  const resp = await fetch('https://api.mercadopago.com/v1/payments', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${paymentToken(seller)}`, 'Content-Type': 'application/json', 'X-Idempotency-Key': opId },
+    body: JSON.stringify(body),
+  });
+  const mp = await resp.json();
+  const td = mp?.point_of_interaction?.transaction_data;
+  if (!resp.ok || !td?.qr_code) {
+    console.error('[mpCreatePixLiveTicket] Mercado Pago recusou', resp.status, JSON.stringify(mp).slice(0, 800));
+    throw new HttpsError('internal', `Não foi possível gerar o Pix agora. (${mp?.message || mp?.error || resp.status})`);
+  }
+
+  await db.doc(`mp_payments/${opId}`).set({
+    kind: 'live_ticket',
+    mode,
+    liveId,
+    liveTitle: live.title || '',
+    fromUserId: uid,
+    fromUserName,
+    fromUserPhoto: u.photoURL || '',
+    toUserId: creatorId,
+    amount: price,
+    commission: calc.total,
+    creatorValue: calc.creator,
+    breakdown: calc.items,
+    rulesSnapshot: { live: rules.live, extraFees: rules.extraFees, mercadoPago: rules.mercadoPago },
+    mpPaymentId: String(mp.id),
+    status: mp.status || 'pending',
+    createdAt: new Date().toISOString(),
+    expiresAt: body.date_of_expiration,
+  });
+
+  return {
+    opId,
+    amount: price,
+    qrCode: td.qr_code,
+    qrCodeBase64: td.qr_code_base64 || null,
+    expiresInMinutes: PIX_MINUTES,
+    sandbox: mode === 'sandbox',
+  };
+});
+
 // 6) A tela consulta o pagamento até ele ser aprovado (o webhook entra depois como reforço).
 exports.mpCheckPayment = onCall({ secrets: [MP_CLIENT_SECRET, MP_TEST_ACCESS_TOKEN] }, async (request) => {
   const uid = request.auth?.uid;
@@ -429,7 +567,7 @@ exports.mpCheckPayment = onCall({ secrets: [MP_CLIENT_SECRET, MP_TEST_ACCESS_TOK
       console.error('[mpCheckPayment] pagamento não confere', opId);
       return { status: 'pending' };
     }
-    await finalizeDonation(opId);
+    await finalizeByKind(p, opId);
     return { status: 'approved' };
   }
   if (mp.status && mp.status !== p.status) await ref.update({ status: mp.status });
@@ -448,6 +586,6 @@ exports.mpSandboxApprove = onCall(async (request) => {
   const p = snap.data();
   if (p.fromUserId !== uid) throw new HttpsError('permission-denied', 'Pagamento de outra pessoa.');
   if (p.mode !== 'sandbox') throw new HttpsError('failed-precondition', 'Indisponível.');
-  await finalizeDonation(opId);
+  await finalizeByKind(p, opId);
   return { status: 'approved' };
 });

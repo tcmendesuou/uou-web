@@ -77,7 +77,8 @@ export async function markPreviewed(liveId, uid) {
 }
 
 /**
- * Cobra a entrada da live. Retorna:
+ * ANTIGO (carteira fictícia) — NÃO é mais usado na Web: a entrada paga agora é por Pix (TicketModal).
+ * Será removido na limpeza da carteira. Retornava:
  *  { ok: true }
  *  { ok: false, reason: 'insufficient', wallet }
  */
@@ -261,6 +262,13 @@ export async function createLive(values, creatorWallet) {
     const minPrice = isPremium ? rules.live.minPremiada : rules.live.minPaid;
     if (priceValue <= 0 || priceValue < minPrice) {
       throw new Error(`O valor mínimo para ${isPremium ? 'live premiada' : 'live paga'} é ${brl(minPrice)}.`);
+    }
+  }
+  if (!isFree) {
+    // Live paga: o criador recebe pelo Mercado Pago, então precisa ter conectado a conta
+    const me = await getDoc(doc(db, 'users', auth.currentUser.uid));
+    if (me.data()?.mpConnected !== true) {
+      throw new Error('Para criar uma live paga, conecte seu Mercado Pago na aba Pagamentos. Lives gratuitas não precisam disso.');
     }
   }
   if (isFree && parseInt(duration, 10) > FREE_MAX_MINUTES) throw new Error(`Live gratuita tem no máximo ${FREE_MAX_MINUTES} minutos.`);

@@ -9,13 +9,14 @@ import { db, auth } from '../firebase';
 import { useLiveSession } from '../lib/stream';
 import { useLiveDoc, useLiveMessages, usePrizeClock, useRemainingSeconds } from '../lib/liveHooks';
 import {
-  PREVIEW_SECONDS, brl, getAccess, markPreviewed, payForLive, incrementViewers,
+  PREVIEW_SECONDS, brl, getAccess, markPreviewed, incrementViewers,
 } from '../lib/liveLogic';
 import { LiveStage } from '../components/LiveStage';
 import { GuestViewerBar } from '../components/LiveGuests';
 import LiveChat from '../components/LiveChat';
 import ReportModal from '../components/ReportModal';
 import DonateModal from '../components/DonateModal';
+import TicketModal from '../components/TicketModal';
 import AdSlot from '../components/AdSlot';
 import { LiveTopBar, LiveInfo, DrawCountdown, WinnerCard } from '../components/LiveOverlays';
 
@@ -30,12 +31,10 @@ export default function LiveViewer() {
   const [me, setMe] = useState({ name: '', photo: '' });
   const [access, setAccess] = useState('checking'); // checking | free | preview | paywall | paid | error
   const [previewLeft, setPreviewLeft] = useState(PREVIEW_SECONDS);
-  const [paying, setPaying] = useState(false);
+  const [ticketOpen, setTicketOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [donateOpen, setDonateOpen] = useState(false);
   const [creatorMp, setCreatorMp] = useState(false); // o criador desta live recebe pelo Mercado Pago?
-  const [payError, setPayError] = useState('');
-  const [insufficient, setInsufficient] = useState(null);
   const [accessAttempt, setAccessAttempt] = useState(0);
   const checkedRef = useRef(-1);
 
@@ -133,24 +132,8 @@ export default function LiveViewer() {
   const remaining = useRemainingSeconds(live);
   const clock = usePrizeClock(live);
 
-  const handlePay = async () => {
-    setPaying(true);
-    setPayError('');
-    try {
-      const result = await payForLive({ liveId, liveTitle: live.title, liveOwnerId: live.userId });
-      if (result.ok) {
-        setInsufficient(null);
-        setAccess('paid');
-      } else {
-        setInsufficient(result);
-      }
-    } catch (err) {
-      console.error('[LiveViewer] erro no pagamento:', err);
-      setPayError(err.message || 'Não foi possível processar o pagamento.');
-    } finally {
-      setPaying(false);
-    }
-  };
+  // O pagamento agora é por Pix (Mercado Pago): abre a janela do ingresso
+  const handlePay = () => setTicketOpen(true);
 
   // ---------------------------------------------------------------- telas
   if (loading) return <Message text="Carregando live..." />;
@@ -205,22 +188,19 @@ export default function LiveViewer() {
           <p style={styles.paywallPrice}>{brl(price)}</p>
           <p style={styles.muted}>Para assistir esta live</p>
 
-          {insufficient && (
-            <div style={styles.warn}>
-              Saldo insuficiente. Você precisa de {brl(insufficient.price)} e tem {brl(insufficient.wallet)}.
-              <br />
-              <Link to="/carteira" style={styles.link}>Adicionar saldo</Link>
-            </div>
-          )}
-          {payError && <p style={styles.error}>{payError}</p>}
-
-          <button type="button" style={styles.payBtn(paying)} onClick={handlePay} disabled={paying}>
-            {paying ? 'Processando...' : 'Pagar e entrar'}
+          <button type="button" style={styles.payBtn(false)} onClick={handlePay}>
+            Pagar com Pix e entrar
           </button>
           <button type="button" style={styles.ghostBtn} onClick={() => navigate('/lives')}>
             Voltar
           </button>
         </div>
+        <TicketModal
+          visible={ticketOpen}
+          onClose={() => setTicketOpen(false)}
+          live={{ id: liveId, title: live.title, price, userName: live.userName }}
+          onPaid={() => setAccess('paid')}
+        />
       </div>
     );
   }

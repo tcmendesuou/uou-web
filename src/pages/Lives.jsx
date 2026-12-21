@@ -10,7 +10,8 @@ import {
   Plane, UtensilsCrossed, Music, Dumbbell, Gamepad2, GraduationCap, Palette, Cpu, Sparkles, X,
 } from 'lucide-react';
 import { db, auth } from '../firebase';
-import { brl, isVideoUrl, payForLive, LIVE_CATEGORIES } from '../lib/liveLogic';
+import { brl, isVideoUrl, LIVE_CATEGORIES } from '../lib/liveLogic';
+import TicketModal from '../components/TicketModal';
 
 const sortByViewersDesc = (a, b) => (b.viewers || 0) - (a.viewers || 0);
 // Live agendada que passou do horário e não começou = "não realizada": some das buscas
@@ -70,7 +71,7 @@ export default function Lives() {
   const [followingIds, setFollowingIds] = useState([]);
   const [paidIds, setPaidIds] = useState(new Set());
   const [error, setError] = useState('');
-  const [buying, setBuying] = useState('');
+  const [ticketLive, setTicketLive] = useState(null); // live cujo ingresso está sendo pago (Pix)
   const [category, setCategory] = useState('');
   const [bannerIdx, setBannerIdx] = useState(0);
   const [bannerHover, setBannerHover] = useState(false);
@@ -125,20 +126,8 @@ export default function Lives() {
     else navigate(`/lives/${live.id}`);
   };
 
-  const buy = async (live) => {
-    if (buying) return;
-    if (!window.confirm(`Comprar "${live.title}" por ${brl(live.price)}? O valor sai da sua carteira.`)) return;
-    setBuying(live.id);
-    try {
-      const res = await payForLive({ liveId: live.id, liveTitle: live.title, liveOwnerId: live.userId });
-      if (!res.ok) window.alert('Saldo insuficiente na carteira.');
-    } catch (err) {
-      console.error('[Lives] erro ao comprar:', err);
-      window.alert(err.message || 'Não foi possível concluir a compra.');
-    } finally {
-      setBuying('');
-    }
-  };
+  // Compra por Pix (Mercado Pago): abre a janela do ingresso; o acesso é liberado pelo servidor ao confirmar
+  const buy = (live) => setTicketLive(live);
 
   const loading = liveNow === null || scheduled === null;
   const live = liveNow || [];
@@ -189,7 +178,7 @@ export default function Lives() {
     live: l,
     mine: l.userId === myUid,
     paid: paidIds.has(l.id),
-    buying: buying === l.id,
+    buying: false,
     onOpen: () => open(l),
     onBuy: () => buy(l),
   });
@@ -208,6 +197,7 @@ export default function Lives() {
         .lv-cat:hover { transform: translateY(-2px); }
       `}</style>
       <div style={styles.glow} aria-hidden />
+      <TicketModal visible={!!ticketLive} onClose={() => setTicketLive(null)} live={ticketLive} />
 
       <div className="lv-wrap" style={{ position: 'relative', zIndex: 1 }}>
         {/* ============ CENTRO ============ */}
