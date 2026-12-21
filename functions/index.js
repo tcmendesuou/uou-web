@@ -589,3 +589,60 @@ exports.mpSandboxApprove = onCall(async (request) => {
   await finalizeByKind(p, opId);
   return { status: 'approved' };
 });
+
+// ---------------------------------------------------------------------------
+// DIAGNÓSTICO TEMPORÁRIO PARA O SUPORTE DO MERCADO PAGO (sandbox): refaz a chamada com o token OAuth
+// do vendedor de teste e devolve data/hora, request ID e resposta, sem token nem dados pessoais.
+// REMOVER depois que o suporte responder.
+// ---------------------------------------------------------------------------
+exports.mpDiagOAuth = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta.');
+  if (MP_MODE.value() !== 'sandbox') throw new HttpsError('failed-precondition', 'Só em modo sandbox.');
+  const seller = await getSellerAccess(uid);
+  if (!seller || !isTestAccount(seller.account)) throw new HttpsError('failed-precondition', 'Conecte uma conta de teste.');
+  const payerEmail = request.auth.token.email || 'sem-email@example.com';
+
+  const out = [];
+  for (const withFee of [false, true]) {
+    const key = crypto.randomUUID().replace(/-/g, '');
+    const body = {
+      transaction_amount: 5,
+      description: 'Teste Pix marketplace (diagnostico)',
+      payment_method_id: 'pix',
+      payer: { email: payerEmail, first_name: 'Teste' },
+      external_reference: key,
+      date_of_expiration: pixExpiry(30),
+    };
+    if (withFee) body.application_fee = 1.25;
+    const started = new Date();
+    const shown = { ...body, payer: { email: '[omitido]', first_name: '[omitido]' } };
+    try {
+      const resp = await fetch('https://api.mercadopago.com/v1/payments', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${seller.accessToken}`, 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
+        body: JSON.stringify(body),
+      });
+      const text = await resp.text();
+      let parsed;
+      try { parsed = JSON.parse(text); } catch { parsed = text.slice(0, 600); }
+      out.push({
+        caso: withFee ? 'Com application_fee' : 'Sem application_fee',
+        dataHoraUTC: started.toISOString(),
+        dataHoraBrasilia: new Date(started.getTime() - 3 * 3600 * 1000).toISOString().replace('Z', '-03:00'),
+        requisicao: `POST https://api.mercadopago.com/v1/payments (X-Idempotency-Key: ${key})`,
+        corpoDaRequisicao: shown,
+        httpStatus: resp.status,
+        requestId: resp.headers.get('x-request-id') || null,
+        corpoDaResposta: parsed,
+      });
+    } catch (e) {
+      out.push({ caso: withFee ? 'Com application_fee' : 'Sem application_fee', erroDeRede: String(e?.message || e) });
+    }
+  }
+  return {
+    aplicacao: MP_CLIENT_ID.value(),
+    vendedorDeTesteUserId: (await db.doc(`mp_connections/${uid}`).get()).data()?.mpUserId || null,
+    resultados: out,
+  };
+});
