@@ -48,7 +48,7 @@ exports.mpConnectStart = onCall(async (request) => {
 
 // 2) O Mercado Pago devolve o criador para cá com ?code=...&state=...
 exports.mpOAuthCallback = onRequest({ secrets: [MP_CLIENT_SECRET] }, async (req, res) => {
-  const back = (result) => res.redirect(`${WEB_URL.value()}/configuracoes?mp=${result}`);
+  const back = (result) => res.redirect(`${WEB_URL.value()}/pagamentos?mp=${result}`);
   try {
     const { code, state } = req.query;
     if (!code || !state || typeof state !== 'string') return back('erro');

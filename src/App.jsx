@@ -21,6 +21,7 @@ const Lives = lazy(() => import('./pages/Lives'));
 const LiveViewer = lazy(() => import('./pages/LiveViewer'));
 const LiveHost = lazy(() => import('./pages/LiveHost'));
 const Configuracoes = lazy(() => import('./pages/Configuracoes'));
+const Pagamentos = lazy(() => import('./pages/Pagamentos'));
 const Empresa = lazy(() => import('./pages/Empresa'));
 const EmpresaConfig = lazy(() => import('./pages/EmpresaConfig'));
 const Equipe = lazy(() => import('./pages/Equipe'));
@@ -109,6 +110,7 @@ export default function App() {
           <Route path="criar" element={<Criar />} />
           <Route path="editor-teste" element={<EditorTeste />} />
           <Route path="carteira" element={<Carteira />} />
+          <Route path="pagamentos" element={<Pagamentos />} />
 
           {/* Modo Usuário */}
           <Route path="perfil" element={<Perfil />} />

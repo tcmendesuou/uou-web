@@ -25,6 +25,7 @@ const CREATOR_MENU = [
   { path: '/', icon: LayoutDashboard, label: 'Dashboard', end: true },
   { path: '/postar', icon: Clapperboard, label: 'Studio' },
   { path: '/criar', icon: Film, label: 'Editar' },
+  { path: '/pagamentos', icon: Wallet, label: 'Pagamentos' },
 ];
 
 // ✅ Menu quando está dentro do perfil de uma empresa (as abas serão definidas depois)
@@ -41,7 +42,7 @@ const COMPANY_MENU = [
 ];
 
 // Páginas do modo Criador: quem ainda não virou criador (users/{uid}.isCreator) é levado de volta às Lives.
-const CREATOR_ONLY_PATHS = ['/postar', '/criar', '/transmitir', '/editor-teste'];
+const CREATOR_ONLY_PATHS = ['/postar', '/criar', '/transmitir', '/editor-teste', '/pagamentos'];
 
 const SIDEBAR_COLLAPSED = 84;
 const SIDEBAR_EXPANDED = 260;
