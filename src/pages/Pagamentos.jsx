@@ -101,8 +101,9 @@ export default function Pagamentos() {
               {acct.nickname && acct.name && acct.nickname !== acct.name ? <span style={s.acctSub}> · {acct.nickname}</span> : null}
               {acct.email ? <span style={s.acctSub}> · {acct.email}</span> : null}
             </span>
-            {acct.liveMode === false && <span style={{ ...s.badge, color: '#FFD700', borderColor: '#FFD700' }}>Conta de teste</span>}
-            {acct.liveMode === true && <span style={{ ...s.badge, color: '#ff9f43', borderColor: '#ff9f43' }}>Conta real</span>}
+            {acct.isTestAccount
+              ? <span style={{ ...s.badge, color: '#FFD700', borderColor: '#FFD700' }}>Conta de teste</span>
+              : <span style={{ ...s.badge, color: '#ff9f43', borderColor: '#ff9f43' }}>Conta real</span>}
           </div>
         )}
         {msg === 'desconectado' && <p style={s.muted}>Mercado Pago desconectado. Para remover a autorização também na sua conta, abra o Mercado Pago, em Configurações, e procure as conexões de aplicativos.</p>}

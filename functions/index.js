@@ -5,6 +5,7 @@ const { defineSecret, defineString } = require('firebase-functions/params');
 const { setGlobalOptions } = require('firebase-functions/v2');
 const admin = require('firebase-admin');
 const crypto = require('crypto');
+const { loadRules, commissionFor, roundCents } = require('./finance');
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -15,7 +16,11 @@ setGlobalOptions({ region: 'southamerica-east1', maxInstances: 10 });
 const MP_CLIENT_SECRET = defineSecret('MP_CLIENT_SECRET');
 // Parâmetros não secretos (definidos no deploy)
 const MP_CLIENT_ID = defineString('MP_CLIENT_ID');
-const WEB_URL = defineString('WEB_URL', { default: 'https://uolive.com' });
+const WEB_URL = defineString('WEB_URL', { default: 'https://uoulive.com' });
+// 'sandbox' = só aceita criadores com conta de TESTE do Mercado Pago. 'production' = só contas reais.
+const MP_MODE = defineString('MP_MODE', { default: 'sandbox' });
+// No sandbox o Mercado Pago só aceita e-mail de comprador de teste.
+const MP_TEST_PAYER_EMAIL = defineString('MP_TEST_PAYER_EMAIL', { default: 'test_user_123456@testuser.com' });
 
 const REDIRECT_URI = 'https://southamerica-east1-butter-1a8d4.cloudfunctions.net/mpOAuthCallback';
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -34,6 +39,13 @@ async function fetchMpAccount(accessToken) {
     email: d.email || null,
     siteId: d.site_id || null,
   };
+}
+// Conta de teste do Mercado Pago: apelido TESTUSER… ou e-mail @testuser.com.
+// (liveMode NÃO serve: com credenciais de produção o Mercado Pago devolve true para qualquer conta.)
+function isTestAccount(account) {
+  if (!account) return false;
+  return String(account.nickname || '').toUpperCase().startsWith('TESTUSER')
+    || String(account.email || '').toLowerCase().endsWith('@testuser.com');
 }
 function maskEmail(email) {
   if (!email || !email.includes('@')) return null;
@@ -163,9 +175,254 @@ exports.mpGetStatus = onCall(async (request) => {
   return {
     connected: true,
     liveMode: c.liveMode ?? null,
+    isTestAccount: isTestAccount(account),
     connectedAt: c.connectedAt || null,
     name: fullName || account?.nickname || null,
     nickname: account?.nickname || null,
     email: maskEmail(account?.email),
   };
+});
+
+// ---------------------------------------------------------------------------
+// Pagamentos Pix (doação em live). Tudo calculado e gravado no servidor.
+// ---------------------------------------------------------------------------
+const MIN_DONATION = 1;
+const MAX_DONATION = 2000;
+const PIX_MINUTES = 30;
+
+// Token do criador (renova sozinho quando falta pouco para vencer)
+async function getSellerAccess(creatorUid) {
+  const ref = db.doc(`mp_connections/${creatorUid}`);
+  const snap = await ref.get();
+  if (!snap.exists) return null;
+  const c = snap.data();
+  let accessToken = c.accessToken;
+  if (c.refreshToken && c.expiresAt && c.expiresAt - Date.now() < 7 * 24 * 3600 * 1000) {
+    const resp = await fetch('https://api.mercadopago.com/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        client_id: MP_CLIENT_ID.value(),
+        client_secret: MP_CLIENT_SECRET.value(),
+        grant_type: 'refresh_token',
+        refresh_token: c.refreshToken,
+      }),
+    });
+    const d = await resp.json();
+    if (resp.ok && d.access_token) {
+      accessToken = d.access_token;
+      await ref.set({
+        accessToken: d.access_token,
+        refreshToken: d.refresh_token || c.refreshToken,
+        expiresAt: Date.now() + (d.expires_in || 15552000) * 1000,
+        updatedAt: Date.now(),
+      }, { merge: true });
+    } else {
+      console.error('[getSellerAccess] renovação falhou', resp.status, d?.message || d?.error);
+    }
+  }
+  let account = c.account || null;
+  if (!account) {
+    account = await fetchMpAccount(accessToken).catch(() => null);
+    if (account) await ref.set({ account }, { merge: true });
+  }
+  return { accessToken, account };
+}
+
+function pixExpiry(minutes) {
+  // formato exigido pelo Mercado Pago, em horário de Brasília (-03:00)
+  const d = new Date(Date.now() + minutes * 60000 - 3 * 3600 * 1000);
+  return d.toISOString().replace('Z', '-03:00');
+}
+
+// Confirma o pagamento (idempotente): cria a doação, os extratos e o aviso ao criador.
+async function finalizeDonation(opId) {
+  const payRef = db.doc(`mp_payments/${opId}`);
+  const FieldValue = admin.firestore.FieldValue;
+  const done = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(payRef);
+    if (!snap.exists) return false;
+    const p = snap.data();
+    if (p.finalizedAt) return false; // já processado
+    const nowIso = new Date().toISOString();
+    tx.update(payRef, { status: 'approved', finalizedAt: nowIso });
+    tx.set(db.doc(`lives/${p.liveId}/donations/${opId}`), {
+      opId,
+      liveId: p.liveId,
+      fromUserId: p.fromUserId,
+      fromUserName: p.fromUserName || 'Usuário',
+      fromUserPhoto: p.fromUserPhoto || '',
+      toUserId: p.toUserId,
+      amount: p.amount,
+      creatorValue: p.creatorValue,
+      uouFee: p.commission,
+      message: p.message || '',
+      status: 'succeeded',
+      provider: 'mercadopago',
+      mpPaymentId: p.mpPaymentId,
+      createdAt: nowIso,
+    });
+    tx.update(db.doc(`lives/${p.liveId}`), {
+      donationTotal: FieldValue.increment(p.amount),
+      donationCount: FieldValue.increment(1),
+    });
+    tx.set(db.collection('transactions').doc(), {
+      userId: p.toUserId, type: 'donation_received', description: `Doação recebida na live: ${p.liveTitle || ''}`.trim(),
+      amount: p.creatorValue, amountBruto: p.amount, uouFee: p.commission, liveId: p.liveId,
+      fromUserId: p.fromUserId, provider: 'mercadopago', date: nowIso,
+    });
+    tx.set(db.collection('transactions').doc(), {
+      userId: p.fromUserId, type: 'donation_sent', description: `Doação na live: ${p.liveTitle || ''}`.trim(),
+      amount: p.amount, liveId: p.liveId, toUserId: p.toUserId, provider: 'mercadopago', date: nowIso,
+    });
+    tx.set(db.collection('notifications').doc(), {
+      userId: p.toUserId, type: 'donation',
+      message: `doou ${p.amount.toFixed(2).replace('.', ',')} na sua live (você recebe ${p.creatorValue.toFixed(2).replace('.', ',')})`,
+      fromUserId: p.fromUserId, fromUserName: p.fromUserName || 'Usuário', fromUserPhoto: p.fromUserPhoto || '',
+      liveId: p.liveId, amount: p.creatorValue, read: false, createdAt: nowIso,
+    });
+    return true;
+  });
+  return done;
+}
+
+// 5) O espectador pede o Pix de uma doação.
+exports.mpCreatePixDonation = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta.');
+
+  const liveId = String(request.data?.liveId || '');
+  const amount = roundCents(Number(request.data?.amount));
+  const message = String(request.data?.message || '').trim().slice(0, 140);
+  if (!liveId) throw new HttpsError('invalid-argument', 'Live inválida.');
+  if (!Number.isFinite(amount) || amount < MIN_DONATION || amount > MAX_DONATION) {
+    throw new HttpsError('invalid-argument', `O valor da doação deve ficar entre R$ ${MIN_DONATION},00 e R$ ${MAX_DONATION},00.`);
+  }
+
+  const liveSnap = await db.doc(`lives/${liveId}`).get();
+  if (!liveSnap.exists) throw new HttpsError('not-found', 'Live não encontrada.');
+  const live = liveSnap.data();
+  if (live.status !== 'live') throw new HttpsError('failed-precondition', 'Esta live não está no ar.');
+  const creatorId = live.userId;
+  if (!creatorId || creatorId === uid) throw new HttpsError('failed-precondition', 'Você não pode doar para a sua própria live.');
+
+  const seller = await getSellerAccess(creatorId);
+  if (!seller) throw new HttpsError('failed-precondition', 'Este criador ainda não recebe doações.');
+
+  // Trava de ambiente: sandbox só com conta de teste; produção só com conta real.
+  const testSeller = isTestAccount(seller.account);
+  const mode = MP_MODE.value();
+  if (mode === 'sandbox' && !testSeller) {
+    console.error('[mpCreatePixDonation] bloqueado: conta REAL conectada com o sistema em modo sandbox', creatorId);
+    throw new HttpsError('failed-precondition', 'Doações indisponíveis no momento.');
+  }
+  if (mode === 'production' && testSeller) {
+    throw new HttpsError('failed-precondition', 'Doações indisponíveis no momento.');
+  }
+
+  const rules = await loadRules(db);
+  const calc = commissionFor('donLive', amount, rules);
+  if (calc.total <= 0 || calc.total >= amount) {
+    throw new HttpsError('failed-precondition', 'Não foi possível calcular a doação. Tente outro valor.');
+  }
+
+  const userSnap = await db.doc(`users/${uid}`).get();
+  const u = userSnap.exists ? userSnap.data() : {};
+  const fromUserName = u.name || 'Usuário';
+  const opId = crypto.randomUUID().replace(/-/g, '');
+  const payerEmail = mode === 'sandbox' ? MP_TEST_PAYER_EMAIL.value() : (request.auth.token.email || u.email);
+  if (!payerEmail) throw new HttpsError('failed-precondition', 'Sua conta não tem e-mail cadastrado.');
+
+  const body = {
+    transaction_amount: amount,
+    description: `Doação na live: ${String(live.title || '').slice(0, 60)}`,
+    payment_method_id: 'pix',
+    // No sandbox, o nome "APRO" é o que o Mercado Pago usa para simular pagamento aprovado
+    payer: { email: payerEmail, first_name: mode === 'sandbox' ? 'APRO' : String(fromUserName).split(' ')[0] },
+    application_fee: calc.total,
+    external_reference: opId,
+    date_of_expiration: pixExpiry(PIX_MINUTES),
+  };
+  const resp = await fetch('https://api.mercadopago.com/v1/payments', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${seller.accessToken}`,
+      'Content-Type': 'application/json',
+      'X-Idempotency-Key': opId,
+    },
+    body: JSON.stringify(body),
+  });
+  const mp = await resp.json();
+  const td = mp?.point_of_interaction?.transaction_data;
+  if (!resp.ok || !td?.qr_code) {
+    console.error('[mpCreatePixDonation] Mercado Pago recusou', resp.status, JSON.stringify(mp).slice(0, 800));
+    throw new HttpsError('internal', `Não foi possível gerar o Pix agora. (${mp?.message || mp?.error || resp.status})`);
+  }
+
+  await db.doc(`mp_payments/${opId}`).set({
+    kind: 'donation_live',
+    mode,
+    liveId,
+    liveTitle: live.title || '',
+    fromUserId: uid,
+    fromUserName,
+    fromUserPhoto: u.photoURL || '',
+    toUserId: creatorId,
+    message,
+    amount,
+    commission: calc.total,
+    creatorValue: calc.creator,
+    breakdown: calc.items,
+    rulesSnapshot: { donation: rules.donation, extraFees: rules.extraFees, mercadoPago: rules.mercadoPago },
+    mpPaymentId: String(mp.id),
+    status: mp.status || 'pending',
+    createdAt: new Date().toISOString(),
+    expiresAt: body.date_of_expiration,
+  });
+
+  return {
+    opId,
+    amount,
+    qrCode: td.qr_code,
+    qrCodeBase64: td.qr_code_base64 || null,
+    expiresInMinutes: PIX_MINUTES,
+  };
+});
+
+// 6) A tela consulta o pagamento até ele ser aprovado (o webhook entra depois como reforço).
+exports.mpCheckPayment = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta.');
+  const opId = String(request.data?.opId || '');
+  if (!opId) throw new HttpsError('invalid-argument', 'Pagamento inválido.');
+
+  const ref = db.doc(`mp_payments/${opId}`);
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError('not-found', 'Pagamento não encontrado.');
+  const p = snap.data();
+  if (p.fromUserId !== uid) throw new HttpsError('permission-denied', 'Pagamento de outra pessoa.');
+  if (p.finalizedAt) return { status: 'approved' };
+  if (['cancelled', 'rejected', 'expired'].includes(p.status)) return { status: p.status };
+
+  const seller = await getSellerAccess(p.toUserId);
+  if (!seller) return { status: p.status };
+  const resp = await fetch(`https://api.mercadopago.com/v1/payments/${p.mpPaymentId}`, {
+    headers: { Authorization: `Bearer ${seller.accessToken}` },
+  });
+  const mp = await resp.json();
+  if (!resp.ok) {
+    console.error('[mpCheckPayment] consulta falhou', resp.status, mp?.message);
+    return { status: p.status };
+  }
+  // Confere valor e referência antes de dar o pagamento por bom
+  if (mp.status === 'approved') {
+    if (Number(mp.transaction_amount) !== Number(p.amount) || String(mp.external_reference) !== opId) {
+      console.error('[mpCheckPayment] pagamento não confere', opId);
+      return { status: 'pending' };
+    }
+    await finalizeDonation(opId);
+    return { status: 'approved' };
+  }
+  if (mp.status && mp.status !== p.status) await ref.update({ status: mp.status });
+  return { status: mp.status || p.status };
 });

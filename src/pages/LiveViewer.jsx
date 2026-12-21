@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import { StreamVideo, StreamCall } from '@stream-io/video-react-sdk';
-import { ArrowLeft, Lock, CalendarClock, RadioTower, Flag } from 'lucide-react';
+import { ArrowLeft, Lock, CalendarClock, RadioTower, Flag, Heart } from 'lucide-react';
 import { db, auth } from '../firebase';
 import { useLiveSession } from '../lib/stream';
 import { useLiveDoc, useLiveMessages, usePrizeClock, useRemainingSeconds } from '../lib/liveHooks';
@@ -15,6 +15,7 @@ import { LiveStage } from '../components/LiveStage';
 import { GuestViewerBar } from '../components/LiveGuests';
 import LiveChat from '../components/LiveChat';
 import ReportModal from '../components/ReportModal';
+import DonateModal from '../components/DonateModal';
 import AdSlot from '../components/AdSlot';
 import { LiveTopBar, LiveInfo, DrawCountdown, WinnerCard } from '../components/LiveOverlays';
 
@@ -31,6 +32,8 @@ export default function LiveViewer() {
   const [previewLeft, setPreviewLeft] = useState(PREVIEW_SECONDS);
   const [paying, setPaying] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [donateOpen, setDonateOpen] = useState(false);
+  const [creatorMp, setCreatorMp] = useState(false); // o criador desta live recebe pelo Mercado Pago?
   const [payError, setPayError] = useState('');
   const [insufficient, setInsufficient] = useState(null);
   const [accessAttempt, setAccessAttempt] = useState(0);
@@ -46,6 +49,15 @@ export default function LiveViewer() {
       })
       .catch(() => {});
   }, [uid]);
+
+  // Doação só aparece se o criador da live conectou o Mercado Pago
+  const creatorId = live?.userId;
+  useEffect(() => {
+    if (!creatorId) return;
+    getDoc(doc(db, 'users', creatorId))
+      .then((snap) => setCreatorMp(snap.data()?.mpConnected === true))
+      .catch(() => setCreatorMp(false));
+  }, [creatorId]);
 
   const status = live?.status;
   const price = live?.price || 0;
@@ -223,6 +235,11 @@ export default function LiveViewer() {
           <div style={{ flex: 1 }}>
             <LiveTopBar remainingSeconds={remaining} viewers={live.viewers} />
           </div>
+          {creatorMp && (
+            <button type="button" style={styles.donateBtn} onClick={() => setDonateOpen(true)}>
+              <Heart size={16} /> Doar
+            </button>
+          )}
           <button type="button" style={styles.back} onClick={() => setReportOpen(true)} aria-label="Denunciar live" title="Denunciar live">
             <Flag size={18} />
           </button>
@@ -265,6 +282,8 @@ export default function LiveViewer() {
 
         <LiveInfo live={live} clock={clock} />
       </div>
+
+      <DonateModal visible={donateOpen} onClose={() => setDonateOpen(false)} liveId={liveId} creatorName={live.userName || ''} />
 
       <ReportModal visible={reportOpen} onClose={() => setReportOpen(false)} target={{ type: 'live', id: liveId, ownerId: live.userId }} />
 
@@ -325,6 +344,22 @@ const styles = {
     justifyContent: 'center',
     cursor: 'pointer',
     marginBottom: 10,
+  },
+  donateBtn: {
+    height: 38,
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    padding: '0 14px',
+    marginBottom: 10,
+    borderRadius: 10,
+    border: '1px solid #52fa35',
+    backgroundColor: 'rgba(82, 250, 53, 0.1)',
+    color: '#52fa35',
+    fontSize: 13,
+    fontWeight: 700,
+    fontFamily: 'inherit',
+    cursor: 'pointer',
   },
   stageBox: { position: 'relative', flex: 1, minHeight: 0, borderRadius: 14, overflow: 'hidden', backgroundColor: '#000' },
   stageMsg: {
