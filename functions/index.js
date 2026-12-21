@@ -14,7 +14,7 @@ setGlobalOptions({ region: 'southamerica-east1', maxInstances: 10 });
 
 // Segredos (ficam no cofre do Firebase, nunca no código)
 const MP_CLIENT_SECRET = defineSecret('MP_CLIENT_SECRET');
-// SÓ PARA O DIAGNÓSTICO TEMPORÁRIO: Access Token de TESTE do app (não é de produção). Remover junto com o mpDiag.
+// Access Token de TESTE do app (credenciais de teste do Mercado Pago). Só é usado em modo sandbox; em produção é ignorado.
 const MP_TEST_ACCESS_TOKEN = defineSecret('MP_TEST_ACCESS_TOKEN');
 // Parâmetros não secretos (definidos no deploy)
 const MP_CLIENT_ID = defineString('MP_CLIENT_ID');
@@ -237,6 +237,13 @@ function pixExpiry(minutes) {
   return d.toISOString().replace('Z', '-03:00');
 }
 
+// Token usado para falar com o Mercado Pago sobre pagamentos.
+// Sandbox: o Mercado Pago só aceita criar pagamentos de teste com o token de TESTE do app.
+// Produção: token do criador (OAuth), que é o que faz a comissão ir para a UOU e o resto para ele.
+function paymentToken(seller) {
+  return MP_MODE.value() === 'sandbox' ? MP_TEST_ACCESS_TOKEN.value() : seller.accessToken;
+}
+
 // Confirma o pagamento (idempotente): cria a doação, os extratos e o aviso ao criador.
 async function finalizeDonation(opId) {
   const payRef = db.doc(`mp_payments/${opId}`);
@@ -289,7 +296,7 @@ async function finalizeDonation(opId) {
 }
 
 // 5) O espectador pede o Pix de uma doação.
-exports.mpCreatePixDonation = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request) => {
+exports.mpCreatePixDonation = onCall({ secrets: [MP_CLIENT_SECRET, MP_TEST_ACCESS_TOKEN] }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta.');
 
@@ -332,15 +339,14 @@ exports.mpCreatePixDonation = onCall({ secrets: [MP_CLIENT_SECRET] }, async (req
   const u = userSnap.exists ? userSnap.data() : {};
   const fromUserName = u.name || 'Usuário';
   const opId = crypto.randomUUID().replace(/-/g, '');
-  const payerEmail = mode === 'sandbox' ? MP_TEST_PAYER_EMAIL.value() : (request.auth.token.email || u.email);
+  const payerEmail = request.auth.token.email || u.email;
   if (!payerEmail) throw new HttpsError('failed-precondition', 'Sua conta não tem e-mail cadastrado.');
 
   const body = {
     transaction_amount: amount,
     description: `Doação na live: ${String(live.title || '').slice(0, 60)}`,
     payment_method_id: 'pix',
-    // No sandbox, o nome "APRO" é o que o Mercado Pago usa para simular pagamento aprovado
-    payer: { email: payerEmail, first_name: mode === 'sandbox' ? 'APRO' : String(fromUserName).split(' ')[0] },
+    payer: { email: payerEmail, first_name: String(fromUserName).split(' ')[0] },
     application_fee: calc.total,
     external_reference: opId,
     date_of_expiration: pixExpiry(PIX_MINUTES),
@@ -348,7 +354,7 @@ exports.mpCreatePixDonation = onCall({ secrets: [MP_CLIENT_SECRET] }, async (req
   const resp = await fetch('https://api.mercadopago.com/v1/payments', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${seller.accessToken}`,
+      Authorization: `Bearer ${paymentToken(seller)}`,
       'Content-Type': 'application/json',
       'X-Idempotency-Key': opId,
     },
@@ -388,11 +394,12 @@ exports.mpCreatePixDonation = onCall({ secrets: [MP_CLIENT_SECRET] }, async (req
     qrCode: td.qr_code,
     qrCodeBase64: td.qr_code_base64 || null,
     expiresInMinutes: PIX_MINUTES,
+    sandbox: mode === 'sandbox',
   };
 });
 
 // 6) A tela consulta o pagamento até ele ser aprovado (o webhook entra depois como reforço).
-exports.mpCheckPayment = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request) => {
+exports.mpCheckPayment = onCall({ secrets: [MP_CLIENT_SECRET, MP_TEST_ACCESS_TOKEN] }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta.');
   const opId = String(request.data?.opId || '');
@@ -409,7 +416,7 @@ exports.mpCheckPayment = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request)
   const seller = await getSellerAccess(p.toUserId);
   if (!seller) return { status: p.status };
   const resp = await fetch(`https://api.mercadopago.com/v1/payments/${p.mpPaymentId}`, {
-    headers: { Authorization: `Bearer ${seller.accessToken}` },
+    headers: { Authorization: `Bearer ${paymentToken(seller)}` },
   });
   const mp = await resp.json();
   if (!resp.ok) {
@@ -429,59 +436,18 @@ exports.mpCheckPayment = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request)
   return { status: mp.status || p.status };
 });
 
-// ---------------------------------------------------------------------------
-// DIAGNÓSTICO TEMPORÁRIO (sandbox): descobre qual combinação o Mercado Pago aceita para criar um Pix.
-// Só roda em modo sandbox e com conta de teste conectada. REMOVER depois dos testes.
-// ---------------------------------------------------------------------------
-exports.mpDiag = onCall({ secrets: [MP_CLIENT_SECRET, MP_TEST_ACCESS_TOKEN] }, async (request) => {
+// 7) SÓ SANDBOX: o Pix de teste não pode ser pago de verdade; este botão simula a aprovação
+// para testar o resto do fluxo (doação na live, extrato, aviso). Em produção recusa sempre.
+exports.mpSandboxApprove = onCall(async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta.');
-  if (MP_MODE.value() !== 'sandbox') throw new HttpsError('failed-precondition', 'Só em modo sandbox.');
-  const seller = await getSellerAccess(uid);
-  if (!seller || !isTestAccount(seller.account)) throw new HttpsError('failed-precondition', 'Conecte uma conta de teste.');
-
-  const realEmail = request.auth.token.email || 'sem-email@example.com';
-  const variants = [
-    { name: 'A: test@testuser.com + APRO + comissão', email: 'test@testuser.com', first: 'APRO', fee: true },
-    { name: 'B: test@testuser.com + APRO, SEM comissão', email: 'test@testuser.com', first: 'APRO', fee: false },
-    { name: 'C: test_user_br@testuser.com + APRO + comissão', email: 'test_user_br@testuser.com', first: 'APRO', fee: true },
-    { name: 'D: e-mail real + nome real + comissão', email: realEmail, first: 'Thiago', fee: true },
-    { name: 'E: e-mail real, SEM comissão', email: realEmail, first: 'Thiago', fee: false },
-    // F e G usam o Access Token de TESTE do app (e não o token do vendedor autorizado por OAuth)
-    { name: 'F: token de TESTE do app + e-mail real, SEM comissão', email: realEmail, first: 'Thiago', fee: false, testToken: true },
-    { name: 'G: token de TESTE do app + e-mail real + comissão', email: realEmail, first: 'Thiago', fee: true, testToken: true },
-  ];
-  const out = [];
-  for (const v of variants) {
-    const key = crypto.randomUUID().replace(/-/g, '');
-    const body = {
-      transaction_amount: 5,
-      description: 'Diagnóstico Pix (teste)',
-      payment_method_id: 'pix',
-      payer: { email: v.email, first_name: v.first },
-      external_reference: key,
-      date_of_expiration: pixExpiry(30),
-    };
-    if (v.fee) body.application_fee = 1.25;
-    try {
-      const resp = await fetch('https://api.mercadopago.com/v1/payments', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${v.testToken ? MP_TEST_ACCESS_TOKEN.value() : seller.accessToken}`, 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
-        body: JSON.stringify(body),
-      });
-      const j = await resp.json();
-      out.push({
-        variante: v.name,
-        http: resp.status,
-        status: j.status || null,
-        detalhe: j.status_detail || null,
-        erro: j.message || j.error || null,
-        causas: Array.isArray(j.cause) ? j.cause.map((c) => `${c.code}:${c.description}`) : null,
-        qr: !!j?.point_of_interaction?.transaction_data?.qr_code,
-      });
-    } catch (e) {
-      out.push({ variante: v.name, http: 0, erro: String(e?.message || e) });
-    }
-  }
-  return { resultados: out };
+  if (MP_MODE.value() !== 'sandbox') throw new HttpsError('failed-precondition', 'Indisponível.');
+  const opId = String(request.data?.opId || '');
+  const snap = await db.doc(`mp_payments/${opId}`).get();
+  if (!snap.exists) throw new HttpsError('not-found', 'Pagamento não encontrado.');
+  const p = snap.data();
+  if (p.fromUserId !== uid) throw new HttpsError('permission-denied', 'Pagamento de outra pessoa.');
+  if (p.mode !== 'sandbox') throw new HttpsError('failed-precondition', 'Indisponível.');
+  await finalizeDonation(opId);
+  return { status: 'approved' };
 });

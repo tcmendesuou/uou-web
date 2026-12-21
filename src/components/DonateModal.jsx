@@ -75,6 +75,15 @@ export default function DonateModal({ visible, onClose, liveId, creatorName }) {
     }
   };
 
+  // SÓ TESTE (sandbox): o servidor só aceita isto em modo de teste
+  const simulate = async () => {
+    try {
+      await httpsCallable(functions, 'mpSandboxApprove')({ opId: pix.opId });
+    } catch (err) {
+      setError(err?.message || 'Não foi possível simular.');
+    }
+  };
+
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(pix.qrCode);
@@ -131,6 +140,11 @@ export default function DonateModal({ visible, onClose, liveId, creatorName }) {
             <button type="button" style={s.primary(true)} onClick={copy}>
               {copied ? <><Check size={16} /> Copiado</> : <><Copy size={16} /> Copiar código Pix</>}
             </button>
+            {pix.sandbox && (
+              <button type="button" style={{ ...s.primary(true), border: '1px solid #FFD700', color: '#FFD700', backgroundColor: 'rgba(255,215,0,0.08)' }} onClick={simulate}>
+                Simular pagamento aprovado (só teste)
+              </button>
+            )}
             {error && <p style={s.error}>{error}</p>}
             <p style={s.wait}>Aguardando o pagamento… esta tela fecha sozinha quando for confirmado.</p>
           </>
