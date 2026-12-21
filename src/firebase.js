@@ -2,6 +2,7 @@ import { initializeApp, getApps } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
+import { getFunctions } from 'firebase/functions';
 
 // ✅ Mesmo projeto Firebase do App/Admin — login e dados compartilhados.
 const firebaseConfig = {
@@ -23,4 +24,6 @@ if (getApps().length === 0) {
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 export const storage = getStorage(app);
+// Funções de pagamento (Mercado Pago) ficam em São Paulo
+export const functions = getFunctions(app, 'southamerica-east1');
 export default app;

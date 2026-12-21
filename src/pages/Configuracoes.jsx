@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
-import { Building2, BadgeCheck, Plus, Upload, FileText, X } from 'lucide-react';
-import { doc, setDoc, updateDoc, deleteDoc, arrayUnion } from 'firebase/firestore';
+import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Building2, BadgeCheck, Plus, Upload, FileText, X, Wallet } from 'lucide-react';
+import { doc, setDoc, updateDoc, deleteDoc, arrayUnion, onSnapshot } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
 import { ref, uploadBytes } from 'firebase/storage';
-import { auth, db, storage } from '../firebase';
+import { auth, db, storage, functions } from '../firebase';
 import {
   COMPANY_ROLES, REQUEST_STATUS, formatCnpj, onlyDigits, validCnpj,
   useMyCompanies, useMyCompanyRequests, useMyInvites, logCompanyActivity, COMPANIES_ENABLED,
@@ -27,6 +29,37 @@ export default function Configuracoes() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+
+  // ── Mercado Pago: só para criadores ──
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [mpUser, setMpUser] = useState(null); // dados do usuário (isCreator, mpConnected...)
+  const [mpBusy, setMpBusy] = useState(false);
+  const [mpMsg, setMpMsg] = useState(() => searchParams.get('mp') || '');
+
+  useEffect(() => {
+    if (!uid) return undefined;
+    return onSnapshot(doc(db, 'users', uid), (snap) => setMpUser(snap.exists() ? snap.data() : {}), () => setMpUser({}));
+  }, [uid]);
+
+  // Limpa o ?mp=... do endereço (o resultado fica guardado em mpMsg)
+  useEffect(() => {
+    if (searchParams.get('mp')) {
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  const connectMp = async () => {
+    setMpBusy(true);
+    setMpMsg('');
+    try {
+      const { data } = await httpsCallable(functions, 'mpConnectStart')();
+      window.location.href = data.url;
+    } catch (err) {
+      console.error('[Configuracoes] conectar Mercado Pago falhou:', err);
+      setMpMsg('falha:' + (err?.code || err?.message || 'erro'));
+      setMpBusy(false);
+    }
+  };
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const setFile = (k) => (e) => {
@@ -130,6 +163,34 @@ export default function Configuracoes() {
           <button type="button" style={s.btnDisabled} disabled>Em breve</button>
         </div>
       </section>
+
+      {/* ── Receber pagamentos (Mercado Pago): só criadores de conteúdo ── */}
+      {mpUser?.isCreator === true && (
+        <section style={s.card}>
+          <div style={s.cardHead}>
+            <Wallet size={22} color="#52fa35" />
+            <div style={{ flex: 1 }}>
+              <h3 style={s.h3}>Receber pagamentos (Mercado Pago)</h3>
+              <p style={s.muted}>
+                {mpUser.mpConnected === true
+                  ? `Conta conectada${mpUser.mpConnectedAt ? ` em ${new Date(mpUser.mpConnectedAt).toLocaleDateString('pt-BR')}` : ''}. Você já pode receber doações e vender lives pagas.`
+                  : 'Conecte sua conta do Mercado Pago para receber doações e vender lives pagas. Lives gratuitas não precisam disso.'}
+              </p>
+            </div>
+            {mpUser.mpConnected === true ? (
+              <span style={{ ...s.badge, color: '#52fa35', borderColor: '#52fa35' }}>Conectado</span>
+            ) : (
+              <button type="button" style={s.btn} onClick={connectMp} disabled={mpBusy}>
+                {mpBusy ? 'Abrindo…' : 'Conectar Mercado Pago'}
+              </button>
+            )}
+          </div>
+          {mpMsg === 'ok' && <p style={s.ok}>Pronto! Sua conta do Mercado Pago foi conectada.</p>}
+          {mpMsg === 'expirado' && <p style={s.err}>O pedido de conexão expirou. Toque em "Conectar Mercado Pago" para tentar de novo.</p>}
+          {mpMsg === 'erro' && <p style={s.err}>Não foi possível conectar o Mercado Pago. Tente de novo em instantes.</p>}
+          {mpMsg.startsWith('falha:') && <p style={s.err}>Não foi possível iniciar a conexão agora. ({mpMsg.slice(6)})</p>}
+        </section>
+      )}
 
       {/* ── Empresas (desligado por enquanto: COMPANIES_ENABLED em lib/companies.js) ── */}
       {COMPANIES_ENABLED && (
