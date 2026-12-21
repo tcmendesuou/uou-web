@@ -41,6 +41,28 @@ function sanitizeRules(rules) {
   return out;
 }
 
+// Taxas extras definidas no Admin (settings/financeConfig.extraFees): somam na comissão total.
+// Lista de { id, label, percent } por tipo: live, donationLive, donationPost.
+function readExtraFees(data) {
+  const ex = data && typeof data.extraFees === 'object' && data.extraFees ? data.extraFees : {};
+  const out = {};
+  for (const k of ['live', 'donationLive', 'donationPost']) {
+    const list = Array.isArray(ex[k]) ? ex[k] : [];
+    out[k] = list.map((f, i) => ({
+      id: (f && f.id) || `fee_${k}_${i}`,
+      label: (f && f.label) || '',
+      percent: sanitizeValue(f && f.percent, 0, 'percent'),
+    }));
+  }
+  return out;
+}
+
+function withExtraFees(rules, data) {
+  rules.extraFees = readExtraFees(data);
+  rules.live.extraFees = rules.extraFees.live; // calcLiveShares lê daqui
+  return rules;
+}
+
 export async function getFinanceRules() {
   const base = createDefaultRules();
   try {
@@ -54,7 +76,7 @@ export async function getFinanceRules() {
           if (Object.prototype.hasOwnProperty.call(src, key)) base[section][key] = src[key];
         }
       }
-      return sanitizeRules(base);
+      return withExtraFees(sanitizeRules(base), data);
     }
   } catch (e) {
     // segue para o legado
@@ -69,14 +91,20 @@ export async function getFinanceRules() {
   } catch (e) {
     // mantém defaults
   }
-  return sanitizeRules(base);
+  return withExtraFees(sanitizeRules(base), null);
 }
 
-// Partilha da entrada de live: estrutura → UOU → criador (sem imposto separado).
+// Partilha da entrada de live: estrutura → UOU → taxas extras do Admin → criador (sem imposto separado).
+// As taxas extras (liveRules.extraFees) são % do valor pago, igual ao servidor.
 export function calcLiveShares(amount, liveRules) {
   const estrutura = floorCents(amount * (liveRules.estruturaPercent / 100));
   const disponivel = roundCents(amount - estrutura);
   const uou = floorCents(disponivel * (liveRules.uouPercent / 100));
-  const creator = roundCents(disponivel - uou);
-  return { estrutura, disponivel, uou, creator };
+  const extras = Array.isArray(liveRules.extraFees) ? liveRules.extraFees : [];
+  const extrasValue = roundCents(extras.reduce((sum, f) => {
+    const pct = Number(f && f.percent) || 0;
+    return pct > 0 ? sum + floorCents(amount * (pct / 100)) : sum;
+  }, 0));
+  const creator = roundCents(disponivel - uou - extrasValue);
+  return { estrutura, disponivel, uou, extras: extrasValue, creator };
 }
