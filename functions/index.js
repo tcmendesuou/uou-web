@@ -101,3 +101,18 @@ exports.mpOAuthCallback = onRequest({ secrets: [MP_CLIENT_SECRET] }, async (req,
     return back('erro');
   }
 });
+
+// 3) O criador desconecta: apagamos os tokens do nosso lado e desligamos o indicador.
+//    (A autorização continua listada na conta dele no Mercado Pago até ele remover lá.)
+exports.mpDisconnect = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta.');
+
+  await db.doc(`mp_connections/${uid}`).delete();
+  await db.doc(`users/${uid}`).set({
+    mpConnected: false,
+    mpConnectedAt: admin.firestore.FieldValue.delete(),
+    mpDisconnectedAt: new Date().toISOString(),
+  }, { merge: true });
+  return { ok: true };
+});

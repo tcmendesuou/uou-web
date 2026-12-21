@@ -37,6 +37,21 @@ export default function Pagamentos() {
     }
   };
 
+  const disconnect = async () => {
+    if (!window.confirm('Desconectar o Mercado Pago? Você deixa de receber doações e de vender lives pagas até conectar de novo.')) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      await httpsCallable(functions, 'mpDisconnect')();
+      setMsg('desconectado');
+    } catch (err) {
+      console.error('[Pagamentos] desconectar falhou:', err);
+      setMsg('falha:' + (err?.code || err?.message || 'erro'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const connected = user?.mpConnected === true;
 
   return (
@@ -55,13 +70,19 @@ export default function Pagamentos() {
             </p>
           </div>
           {user === null ? null : connected ? (
-            <span style={{ ...s.badge, color: '#52fa35', borderColor: '#52fa35' }}>Conectado</span>
+            <>
+              <span style={{ ...s.badge, color: '#52fa35', borderColor: '#52fa35' }}>Conectado</span>
+              <button type="button" style={s.btnGhost} onClick={disconnect} disabled={busy}>
+                {busy ? '…' : 'Desconectar'}
+              </button>
+            </>
           ) : (
             <button type="button" style={s.btn} onClick={connect} disabled={busy}>
               {busy ? 'Abrindo…' : 'Conectar Mercado Pago'}
             </button>
           )}
         </div>
+        {msg === 'desconectado' && <p style={s.muted}>Mercado Pago desconectado. Para remover a autorização também na sua conta, abra o Mercado Pago, em Configurações, e procure as conexões de aplicativos.</p>}
         {msg === 'ok' && <p style={s.ok}>Pronto! Sua conta do Mercado Pago foi conectada.</p>}
         {msg === 'expirado' && <p style={s.err}>O pedido de conexão expirou. Toque em "Conectar Mercado Pago" para tentar de novo.</p>}
         {msg === 'erro' && <p style={s.err}>Não foi possível conectar o Mercado Pago. Tente de novo em instantes.</p>}
@@ -82,6 +103,10 @@ const s = {
     display: 'flex', alignItems: 'center', gap: 6, background: 'rgba(82, 250, 53, 0.05)', color: '#52fa35',
     border: '1px solid #52fa35', borderRadius: 10, padding: '9px 14px', fontWeight: 700, fontSize: 13,
     cursor: 'pointer', fontFamily: 'inherit',
+  },
+  btnGhost: {
+    background: 'transparent', color: '#bbb', border: '1px solid #333', borderRadius: 10, padding: '7px 12px',
+    fontSize: 12, cursor: 'pointer', fontFamily: 'inherit',
   },
   badge: { border: '1px solid', borderRadius: 20, padding: '3px 10px', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' },
   ok: { color: '#52fa35', fontSize: 13, marginTop: 12 },
