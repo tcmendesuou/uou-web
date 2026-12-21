@@ -13,6 +13,7 @@ export default function Pagamentos() {
   const [user, setUser] = useState(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(() => searchParams.get('mp') || '');
+  const [diag, setDiag] = useState(null); // DIAGNÓSTICO TEMPORÁRIO
   const [acct, setAcct] = useState(null); // resumo da conta conectada (nome, e-mail mascarado, modo)
 
   useEffect(() => {
@@ -64,6 +65,20 @@ export default function Pagamentos() {
     }
   };
 
+  // DIAGNÓSTICO TEMPORÁRIO (sandbox): remover depois dos testes
+  const runDiag = async () => {
+    setBusy(true);
+    setDiag(null);
+    try {
+      const { data } = await httpsCallable(functions, 'mpDiag')();
+      setDiag(JSON.stringify(data.resultados, null, 2));
+    } catch (err) {
+      setDiag('Erro: ' + (err?.message || err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const connected = user?.mpConnected === true;
 
   return (
@@ -104,6 +119,12 @@ export default function Pagamentos() {
             {acct.isTestAccount
               ? <span style={{ ...s.badge, color: '#FFD700', borderColor: '#FFD700' }}>Conta de teste</span>
               : <span style={{ ...s.badge, color: '#ff9f43', borderColor: '#ff9f43' }}>Conta real</span>}
+          </div>
+        )}
+        {connected && acct?.isTestAccount && (
+          <div style={{ marginTop: 14 }}>
+            <button type="button" style={s.btnGhost} onClick={runDiag} disabled={busy}>Diagnóstico do Pix (teste)</button>
+            {diag && <pre style={{ marginTop: 10, padding: 10, background: '#12121a', border: '1px solid #20202a', borderRadius: 10, fontSize: 11, color: '#cfcfd6', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{diag}</pre>}
           </div>
         )}
         {msg === 'desconectado' && <p style={s.muted}>Mercado Pago desconectado. Para remover a autorização também na sua conta, abra o Mercado Pago, em Configurações, e procure as conexões de aplicativos.</p>}

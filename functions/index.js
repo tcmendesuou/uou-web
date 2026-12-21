@@ -426,3 +426,57 @@ exports.mpCheckPayment = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request)
   if (mp.status && mp.status !== p.status) await ref.update({ status: mp.status });
   return { status: mp.status || p.status };
 });
+
+// ---------------------------------------------------------------------------
+// DIAGNÓSTICO TEMPORÁRIO (sandbox): descobre qual combinação o Mercado Pago aceita para criar um Pix.
+// Só roda em modo sandbox e com conta de teste conectada. REMOVER depois dos testes.
+// ---------------------------------------------------------------------------
+exports.mpDiag = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta.');
+  if (MP_MODE.value() !== 'sandbox') throw new HttpsError('failed-precondition', 'Só em modo sandbox.');
+  const seller = await getSellerAccess(uid);
+  if (!seller || !isTestAccount(seller.account)) throw new HttpsError('failed-precondition', 'Conecte uma conta de teste.');
+
+  const realEmail = request.auth.token.email || 'sem-email@example.com';
+  const variants = [
+    { name: 'A: test@testuser.com + APRO + comissão', email: 'test@testuser.com', first: 'APRO', fee: true },
+    { name: 'B: test@testuser.com + APRO, SEM comissão', email: 'test@testuser.com', first: 'APRO', fee: false },
+    { name: 'C: test_user_br@testuser.com + APRO + comissão', email: 'test_user_br@testuser.com', first: 'APRO', fee: true },
+    { name: 'D: e-mail real + nome real + comissão', email: realEmail, first: 'Thiago', fee: true },
+    { name: 'E: e-mail real, SEM comissão', email: realEmail, first: 'Thiago', fee: false },
+  ];
+  const out = [];
+  for (const v of variants) {
+    const key = crypto.randomUUID().replace(/-/g, '');
+    const body = {
+      transaction_amount: 5,
+      description: 'Diagnóstico Pix (teste)',
+      payment_method_id: 'pix',
+      payer: { email: v.email, first_name: v.first },
+      external_reference: key,
+      date_of_expiration: pixExpiry(30),
+    };
+    if (v.fee) body.application_fee = 1.25;
+    try {
+      const resp = await fetch('https://api.mercadopago.com/v1/payments', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${seller.accessToken}`, 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
+        body: JSON.stringify(body),
+      });
+      const j = await resp.json();
+      out.push({
+        variante: v.name,
+        http: resp.status,
+        status: j.status || null,
+        detalhe: j.status_detail || null,
+        erro: j.message || j.error || null,
+        causas: Array.isArray(j.cause) ? j.cause.map((c) => `${c.code}:${c.description}`) : null,
+        qr: !!j?.point_of_interaction?.transaction_data?.qr_code,
+      });
+    } catch (e) {
+      out.push({ variante: v.name, http: 0, erro: String(e?.message || e) });
+    }
+  }
+  return { resultados: out };
+});
