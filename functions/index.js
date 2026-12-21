@@ -14,6 +14,8 @@ setGlobalOptions({ region: 'southamerica-east1', maxInstances: 10 });
 
 // Segredos (ficam no cofre do Firebase, nunca no código)
 const MP_CLIENT_SECRET = defineSecret('MP_CLIENT_SECRET');
+// SÓ PARA O DIAGNÓSTICO TEMPORÁRIO: Access Token de TESTE do app (não é de produção). Remover junto com o mpDiag.
+const MP_TEST_ACCESS_TOKEN = defineSecret('MP_TEST_ACCESS_TOKEN');
 // Parâmetros não secretos (definidos no deploy)
 const MP_CLIENT_ID = defineString('MP_CLIENT_ID');
 const WEB_URL = defineString('WEB_URL', { default: 'https://uoulive.com' });
@@ -431,7 +433,7 @@ exports.mpCheckPayment = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request)
 // DIAGNÓSTICO TEMPORÁRIO (sandbox): descobre qual combinação o Mercado Pago aceita para criar um Pix.
 // Só roda em modo sandbox e com conta de teste conectada. REMOVER depois dos testes.
 // ---------------------------------------------------------------------------
-exports.mpDiag = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request) => {
+exports.mpDiag = onCall({ secrets: [MP_CLIENT_SECRET, MP_TEST_ACCESS_TOKEN] }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta.');
   if (MP_MODE.value() !== 'sandbox') throw new HttpsError('failed-precondition', 'Só em modo sandbox.');
@@ -445,6 +447,9 @@ exports.mpDiag = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request) => {
     { name: 'C: test_user_br@testuser.com + APRO + comissão', email: 'test_user_br@testuser.com', first: 'APRO', fee: true },
     { name: 'D: e-mail real + nome real + comissão', email: realEmail, first: 'Thiago', fee: true },
     { name: 'E: e-mail real, SEM comissão', email: realEmail, first: 'Thiago', fee: false },
+    // F e G usam o Access Token de TESTE do app (e não o token do vendedor autorizado por OAuth)
+    { name: 'F: token de TESTE do app + e-mail real, SEM comissão', email: realEmail, first: 'Thiago', fee: false, testToken: true },
+    { name: 'G: token de TESTE do app + e-mail real + comissão', email: realEmail, first: 'Thiago', fee: true, testToken: true },
   ];
   const out = [];
   for (const v of variants) {
@@ -461,7 +466,7 @@ exports.mpDiag = onCall({ secrets: [MP_CLIENT_SECRET] }, async (request) => {
     try {
       const resp = await fetch('https://api.mercadopago.com/v1/payments', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${seller.accessToken}`, 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
+        headers: { Authorization: `Bearer ${v.testToken ? MP_TEST_ACCESS_TOKEN.value() : seller.accessToken}`, 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
         body: JSON.stringify(body),
       });
       const j = await resp.json();
