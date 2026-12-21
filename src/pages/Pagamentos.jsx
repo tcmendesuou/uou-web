@@ -13,11 +13,23 @@ export default function Pagamentos() {
   const [user, setUser] = useState(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(() => searchParams.get('mp') || '');
+  const [acct, setAcct] = useState(null); // resumo da conta conectada (nome, e-mail mascarado, modo)
 
   useEffect(() => {
     if (!uid) return undefined;
     return onSnapshot(doc(db, 'users', uid), (snap) => setUser(snap.exists() ? snap.data() : {}), () => setUser({}));
   }, [uid]);
+
+  // Quando está conectado, busca o resumo da conta no servidor
+  const isConnected = user?.mpConnected === true;
+  useEffect(() => {
+    if (!isConnected) { setAcct(null); return undefined; }
+    let alive = true;
+    httpsCallable(functions, 'mpGetStatus')()
+      .then(({ data }) => { if (alive) setAcct(data); })
+      .catch((err) => console.warn('[Pagamentos] resumo da conta indisponível:', err?.message));
+    return () => { alive = false; };
+  }, [isConnected]);
 
   // Limpa o ?mp=... do endereço (o resultado fica guardado em msg)
   useEffect(() => {
@@ -82,6 +94,17 @@ export default function Pagamentos() {
             </button>
           )}
         </div>
+        {connected && acct?.connected && (
+          <div style={s.acct}>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={s.acctName}>{acct.name || acct.nickname || 'Conta do Mercado Pago'}</span>
+              {acct.nickname && acct.name && acct.nickname !== acct.name ? <span style={s.acctSub}> · {acct.nickname}</span> : null}
+              {acct.email ? <span style={s.acctSub}> · {acct.email}</span> : null}
+            </span>
+            {acct.liveMode === false && <span style={{ ...s.badge, color: '#FFD700', borderColor: '#FFD700' }}>Conta de teste</span>}
+            {acct.liveMode === true && <span style={{ ...s.badge, color: '#ff9f43', borderColor: '#ff9f43' }}>Conta real</span>}
+          </div>
+        )}
         {msg === 'desconectado' && <p style={s.muted}>Mercado Pago desconectado. Para remover a autorização também na sua conta, abra o Mercado Pago, em Configurações, e procure as conexões de aplicativos.</p>}
         {msg === 'ok' && <p style={s.ok}>Pronto! Sua conta do Mercado Pago foi conectada.</p>}
         {msg === 'expirado' && <p style={s.err}>O pedido de conexão expirou. Toque em "Conectar Mercado Pago" para tentar de novo.</p>}
@@ -108,6 +131,12 @@ const s = {
     background: 'transparent', color: '#bbb', border: '1px solid #333', borderRadius: 10, padding: '7px 12px',
     fontSize: 12, cursor: 'pointer', fontFamily: 'inherit',
   },
+  acct: {
+    display: 'flex', alignItems: 'center', gap: 10, marginTop: 14, padding: '10px 12px',
+    background: '#12121a', border: '1px solid #20202a', borderRadius: 12,
+  },
+  acctName: { fontSize: 14, fontWeight: 700 },
+  acctSub: { fontSize: 13, color: '#8a8a95' },
   badge: { border: '1px solid', borderRadius: 20, padding: '3px 10px', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' },
   ok: { color: '#52fa35', fontSize: 13, marginTop: 12 },
   err: { color: '#ff6b6b', fontSize: 13, marginTop: 10 },

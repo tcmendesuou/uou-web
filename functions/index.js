@@ -20,6 +20,27 @@ const WEB_URL = defineString('WEB_URL', { default: 'https://uolive.com' });
 const REDIRECT_URI = 'https://southamerica-east1-butter-1a8d4.cloudfunctions.net/mpOAuthCallback';
 const STATE_TTL_MS = 10 * 60 * 1000;
 
+// Dados da conta do Mercado Pago (nome, e-mail). Ficam só no servidor: users/{uid} é público para leitura.
+async function fetchMpAccount(accessToken) {
+  const r = await fetch('https://api.mercadopago.com/users/me', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!r.ok) return null;
+  const d = await r.json();
+  return {
+    nickname: d.nickname || null,
+    firstName: d.first_name || null,
+    lastName: d.last_name || null,
+    email: d.email || null,
+    siteId: d.site_id || null,
+  };
+}
+function maskEmail(email) {
+  if (!email || !email.includes('@')) return null;
+  const [user, domain] = email.split('@');
+  return `${user.slice(0, 2)}***@${domain}`;
+}
+
 // 1) O criador toca em "Conectar Mercado Pago": devolve o endereço de autorização.
 exports.mpConnectStart = onCall(async (request) => {
   const uid = request.auth?.uid;
@@ -89,6 +110,12 @@ exports.mpOAuthCallback = onRequest({ secrets: [MP_CLIENT_SECRET] }, async (req,
       connectedAt: now,
       updatedAt: now,
     });
+    try {
+      const account = await fetchMpAccount(data.access_token);
+      if (account) await db.doc(`mp_connections/${uid}`).set({ account }, { merge: true });
+    } catch (e) {
+      console.warn('[mpOAuthCallback] não foi possível ler os dados da conta', e?.message);
+    }
     // Só um indicador público, sem nenhum token
     await db.doc(`users/${uid}`).set({
       mpConnected: true,
@@ -115,4 +142,30 @@ exports.mpDisconnect = onCall(async (request) => {
     mpDisconnectedAt: new Date().toISOString(),
   }, { merge: true });
   return { ok: true };
+});
+
+// 4) A tela de Pagamentos pede o resumo da conta conectada (sem nenhum token).
+exports.mpGetStatus = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Entre na sua conta.');
+
+  const ref = db.doc(`mp_connections/${uid}`);
+  const snap = await ref.get();
+  if (!snap.exists) return { connected: false };
+
+  const c = snap.data();
+  let account = c.account || null;
+  if (!account) {
+    account = await fetchMpAccount(c.accessToken).catch(() => null);
+    if (account) await ref.set({ account }, { merge: true });
+  }
+  const fullName = account ? [account.firstName, account.lastName].filter(Boolean).join(' ') : '';
+  return {
+    connected: true,
+    liveMode: c.liveMode ?? null,
+    connectedAt: c.connectedAt || null,
+    name: fullName || account?.nickname || null,
+    nickname: account?.nickname || null,
+    email: maskEmail(account?.email),
+  };
 });
