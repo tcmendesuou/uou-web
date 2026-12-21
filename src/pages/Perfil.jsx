@@ -9,9 +9,12 @@ import {
 import { db, auth, storage } from '../firebase';
 import {
   Camera, Settings, X, Heart, MessageCircle, Trash2, Key, LogOut, Play,
-  Eye, EyeOff, Lock, Building2, BadgeCheck,
+  Eye, EyeOff, Lock, Building2, BadgeCheck, Clapperboard,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+
+// Versão das condições do criador aceitas ao virar criador. TEXTO PROVISÓRIO: o advogado fecha o texto final.
+const CREATOR_TERMS_VERSION = 'rascunho-1';
 
 export default function Perfil() {
   const navigate = useNavigate();
@@ -39,6 +42,10 @@ export default function Perfil() {
 
   const [selectedMedia, setSelectedMedia] = useState(null);
   const [mediaMenuOpen, setMediaMenuOpen] = useState(false);
+
+  const [creatorModalOpen, setCreatorModalOpen] = useState(false);
+  const [creatorAccepted, setCreatorAccepted] = useState(false);
+  const [creatorSaving, setCreatorSaving] = useState(false);
 
   const isEmailPasswordUser = auth.currentUser?.providerData?.some(
     (p) => p.providerId === 'password'
@@ -179,6 +186,30 @@ export default function Perfil() {
     }
   };
 
+  // Vira criador de conteúdo: libera o modo Criador (Dashboard, Studio, Editar). Receber dinheiro é outra etapa (Mercado Pago).
+  const handleBecomeCreator = async () => {
+    if (!creatorAccepted) return;
+    try {
+      setCreatorSaving(true);
+      const now = new Date().toISOString();
+      await updateDoc(doc(db, 'users', uid), {
+        isCreator: true,
+        creatorSince: now,
+        creatorTermsVersion: CREATOR_TERMS_VERSION,
+        creatorTermsAcceptedAt: now,
+      });
+      await reloadUserData();
+      setCreatorModalOpen(false);
+      setCreatorAccepted(false);
+      alert('Pronto! Você agora é criador de conteúdo. Use o seletor Usuário/Criador no topo da tela para entrar no modo Criador.');
+    } catch (error) {
+      console.error('[Perfil] Erro ao virar criador:', error);
+      alert('Não foi possível ativar o modo criador agora. (' + (error?.code || error?.message || 'erro') + ')');
+    } finally {
+      setCreatorSaving(false);
+    }
+  };
+
   const handleLogout = async () => {
     if (!window.confirm('Tem certeza que deseja sair?')) return;
     await signOut(auth);
@@ -245,6 +276,20 @@ export default function Perfil() {
             <p style={styles.statLabel}>Seguindo</p>
           </div>
         </div>
+
+        {userData.isCreator === true ? (
+          <p style={styles.creatorTag}><Clapperboard size={14} color="#52fa35" /> Criador de conteúdo</p>
+        ) : (
+          <div style={styles.creatorBox}>
+            <div style={{ flex: 1 }}>
+              <p style={styles.creatorTitle}>Quer criar conteúdo no UOU?</p>
+              <p style={styles.creatorText}>Poste, edite vídeos e faça lives. Para receber dinheiro, você conecta sua conta do Mercado Pago depois.</p>
+            </div>
+            <button type="button" style={styles.creatorBtn} onClick={() => setCreatorModalOpen(true)}>
+              Quero ser criador
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Galeria */}
@@ -422,6 +467,37 @@ export default function Perfil() {
             <button style={styles.logoutButton} onClick={handleLogout}>
               <LogOut size={18} color="#ff4444" />
               <span>Sair da Conta</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: tornar-se criador de conteúdo */}
+      {creatorModalOpen && (
+        <div style={styles.modalOverlay} onClick={() => setCreatorModalOpen(false)}>
+          <div style={styles.modalContent} onClick={(e) => e.stopPropagation()}>
+            <div style={styles.modalHeader}>
+              <h2 style={styles.modalTitle}>Tornar-me criador de conteúdo</h2>
+              <button style={styles.modalCloseBtn} onClick={() => setCreatorModalOpen(false)}>
+                <X size={22} color="#fff" />
+              </button>
+            </div>
+
+            <p style={styles.creatorText}>Como criador, você poderá postar, editar vídeos e transmitir lives, e o Dashboard do criador fica disponível para você.</p>
+            <p style={styles.creatorText}>Para receber doações ou vender lives pagas, você vai precisar conectar uma conta do Mercado Pago. Fazer lives gratuitas não exige isso.</p>
+            <p style={styles.creatorText}>O UOU cobra uma taxa de serviço sobre os valores que você receber.</p>
+
+            <label style={styles.checkRow}>
+              <input type="checkbox" checked={creatorAccepted} onChange={(e) => setCreatorAccepted(e.target.checked)} />
+              <span>Li e concordo com essas condições do criador.</span>
+            </label>
+
+            <button
+              style={{ ...styles.saveButton, opacity: creatorAccepted ? 1 : 0.4, cursor: creatorAccepted ? 'pointer' : 'default' }}
+              onClick={handleBecomeCreator}
+              disabled={!creatorAccepted || creatorSaving}
+            >
+              {creatorSaving ? 'Ativando...' : 'Confirmar'}
             </button>
           </div>
         </div>
@@ -930,5 +1006,56 @@ const styles = {
     color: '#ff4444',
     fontSize: 13,
     marginBottom: 10,
+  },
+  creatorBox: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 14,
+    marginTop: 16,
+    paddingTop: 16,
+    borderTop: '1px solid #1a1a1a',
+  },
+  creatorTitle: {
+    color: '#f0f0f0',
+    fontSize: 14,
+    fontWeight: 700,
+    margin: 0,
+  },
+  creatorText: {
+    color: '#999',
+    fontSize: 13,
+    lineHeight: 1.5,
+    margin: '4px 0 10px 0',
+  },
+  creatorBtn: {
+    backgroundColor: 'rgba(82,250,53,0.05)',
+    color: '#52fa35',
+    border: '1px solid #52fa35',
+    borderRadius: 10,
+    padding: '10px 16px',
+    fontSize: 13,
+    fontWeight: 700,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    fontFamily: 'inherit',
+  },
+  creatorTag: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    color: '#52fa35',
+    fontSize: 12,
+    fontWeight: 700,
+    margin: '14px 0 0 0',
+  },
+  checkRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    color: '#f0f0f0',
+    fontSize: 13,
+    marginTop: 8,
+    cursor: 'pointer',
   },
 };

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { Outlet, NavLink, useNavigate } from 'react-router-dom';
+import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { signOut } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import logoUou from '../assets/logo-uou.png';
@@ -40,6 +40,9 @@ const COMPANY_MENU = [
   { path: '/empresa/configuracoes', icon: Settings, label: 'Configurações' },
 ];
 
+// Páginas do modo Criador: quem ainda não virou criador (users/{uid}.isCreator) é levado de volta às Lives.
+const CREATOR_ONLY_PATHS = ['/postar', '/criar', '/transmitir', '/editor-teste'];
+
 const SIDEBAR_COLLAPSED = 84;
 const SIDEBAR_EXPANDED = 260;
 
@@ -50,15 +53,17 @@ export default function Layout() {
   const [scrollbarW, setScrollbarW] = useState(0); // largura da barra de rolagem, para centralizar o header com o feed
   const [toggleInFeed, setToggleInFeed] = useState(false); // Home pode hospedar o seletor Usuário/Criador na barra do feed
 
-  // ✅ Por enquanto o modo fica salvo no navegador (localStorage).
-  // Quando quiser, integramos com um campo no Firestore (ex: users/{uid}.isCreator).
-  const [isCreator, setIsCreator] = useState(() => {
+  // O modo (Usuário/Criador) fica salvo no navegador (localStorage), mas só vale para quem JÁ É criador:
+  // users/{uid}.isCreator, ativado no Perfil. Quem não é criador nunca entra no modo Criador.
+  const [creatorMode, setCreatorMode] = useState(() => {
     try {
       return localStorage.getItem('uou_web_role') === 'creator';
     } catch {
       return false;
     }
   });
+  const [creatorEnabled, setCreatorEnabled] = useState(null); // null = carregando
+  const isCreator = creatorEnabled === true && creatorMode;
 
   // ✅ Perfil de empresa: troca estilo Nubank (ícone no header). Empresa ativa fica salva no navegador.
   const uid = auth.currentUser?.uid;
@@ -89,14 +94,21 @@ export default function Layout() {
   const [myPhoto, setMyPhoto] = useState(null);
   useEffect(() => {
     if (!uid) return undefined;
-    return onSnapshot(doc(db, 'users', uid), (snap) => setMyPhoto(snap.exists() ? snap.data().photoURL || null : null), () => {});
+    return onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        setMyPhoto(snap.exists() ? snap.data().photoURL || null : null);
+        setCreatorEnabled(snap.exists() && snap.data().isCreator === true);
+      },
+      () => setCreatorEnabled(false)
+    );
   }, [uid]);
 
   const menuItems = activeCompany ? COMPANY_MENU : (isCreator ? CREATOR_MENU : USER_MENU);
 
   const toggleRole = () => {
-    const next = !isCreator;
-    setIsCreator(next);
+    const next = !creatorMode;
+    setCreatorMode(next);
     try {
       localStorage.setItem('uou_web_role', next ? 'creator' : 'user');
     } catch {
@@ -106,7 +118,8 @@ export default function Layout() {
     navigate('/');
   };
 
-  const roleToggle = (
+  // O seletor Usuário/Criador só aparece para quem já virou criador
+  const roleToggle = creatorEnabled ? (
     <>
       <span style={{ ...styles.toggleLabel, ...(!isCreator ? styles.toggleLabelActive : {}) }}>Usuário</span>
       <button
@@ -119,7 +132,15 @@ export default function Layout() {
       </button>
       <span style={{ ...styles.toggleLabel, ...(isCreator ? styles.toggleLabelActive : {}) }}>Criador</span>
     </>
-  );
+  ) : null;
+
+  // Quem não é criador não vê as páginas do modo Criador (empresa fica de fora: lá o acesso é por cargo)
+  const location = useLocation();
+  const creatorBlocked = creatorEnabled === false && !activeCompany
+    && CREATOR_ONLY_PATHS.some((p) => location.pathname.startsWith(p));
+  useEffect(() => {
+    if (creatorBlocked) navigate('/lives', { replace: true });
+  }, [creatorBlocked, navigate]);
 
   useEffect(() => {
     const el = mainRef.current;
@@ -238,8 +259,8 @@ export default function Layout() {
               </p>
               <p style={{ color: '#8a8a95', fontSize: 13 }}>Use o botão "Perfil pessoal" no topo para voltar.</p>
             </div>
-          ) : (
-            <Outlet context={{ isCreator, company: activeCompany, setToggleInFeed, roleToggle }} />
+          ) : (creatorEnabled === null || creatorBlocked) ? null : (
+            <Outlet context={{ isCreator, creatorEnabled, company: activeCompany, setToggleInFeed, roleToggle }} />
           )}
         </main>
       </div>
