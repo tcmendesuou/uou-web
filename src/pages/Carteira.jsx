@@ -6,11 +6,13 @@ import {
 import { db, auth } from '../firebase';
 import {
   ArrowDownCircle, ArrowUpCircle, ArrowLeftRight, Trophy, Video, Lock,
-  RotateCcw, Wallet as WalletIcon, X,
+  RotateCcw, Wallet as WalletIcon, X, Heart,
 } from 'lucide-react';
 
-const POSITIVE_TYPES = ['deposit', 'live_revenue', 'prize_won', 'transfer_received', 'live_reserva_devolvida', 'live_settlement'];
-const NEGATIVE_TYPES = ['live_entry', 'withdrawal', 'transfer_sent', 'live_premiada_entrada'];
+const POSITIVE_TYPES = ['deposit', 'live_revenue', 'prize_won', 'transfer_received', 'live_reserva_devolvida', 'live_settlement', 'donation_received'];
+const NEGATIVE_TYPES = ['live_entry', 'withdrawal', 'transfer_sent', 'live_premiada_entrada', 'donation_sent'];
+// Doações por Pix (Mercado Pago): ficam só no histórico, NÃO mexem no saldo da carteira
+const PIX_HISTORY_TYPES = ['donation_received', 'donation_sent'];
 
 const TYPE_LABELS = {
   deposit: 'Depósito',
@@ -23,6 +25,8 @@ const TYPE_LABELS = {
   live_premiada_entrada: 'Entrada na própria live (reserva do prêmio)',
   live_reserva_devolvida: 'Devolução da reserva do prêmio',
   live_settlement: 'Repasse da arrecadação da live',
+  donation_received: 'Doação recebida',
+  donation_sent: 'Doação enviada',
 };
 
 const TYPE_ICONS = {
@@ -36,6 +40,8 @@ const TYPE_ICONS = {
   live_premiada_entrada: Lock,
   live_reserva_devolvida: RotateCcw,
   live_settlement: WalletIcon,
+  donation_received: Heart,
+  donation_sent: Heart,
 };
 
 const FILTERS = [
@@ -145,6 +151,7 @@ export default function Carteira() {
                   <p style={styles.txDescription}>{tx.description || TYPE_LABELS[tx.type] || tx.type}</p>
                   <p style={styles.txDate}>
                     {new Date(tx.date).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })}
+                    {PIX_HISTORY_TYPES.includes(tx.type) ? ' · via Pix, não altera o saldo' : ''}
                   </p>
                 </div>
                 <span style={{ ...styles.txAmount, color: positive ? '#52fa35' : '#ff5252' }}>
