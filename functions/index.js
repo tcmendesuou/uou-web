@@ -16,6 +16,8 @@ setGlobalOptions({ region: 'southamerica-east1', maxInstances: 10 });
 const MP_CLIENT_SECRET = defineSecret('MP_CLIENT_SECRET');
 // Access Token de TESTE do app (credenciais de teste do Mercado Pago). Só é usado em modo sandbox; em produção é ignorado.
 const MP_TEST_ACCESS_TOKEN = defineSecret('MP_TEST_ACCESS_TOKEN');
+// Assinatura secreta do webhook (painel do Mercado Pago > Webhooks). Serve para provar que o aviso veio deles.
+const MP_WEBHOOK_SECRET = defineSecret('MP_WEBHOOK_SECRET');
 // Parâmetros não secretos (definidos no deploy)
 const MP_CLIENT_ID = defineString('MP_CLIENT_ID');
 const WEB_URL = defineString('WEB_URL', { default: 'https://uoulive.com' });
@@ -25,6 +27,7 @@ const MP_MODE = defineString('MP_MODE', { default: 'sandbox' });
 const MP_TEST_PAYER_EMAIL = defineString('MP_TEST_PAYER_EMAIL', { default: 'test_user_123456@testuser.com' });
 
 const REDIRECT_URI = 'https://southamerica-east1-butter-1a8d4.cloudfunctions.net/mpOAuthCallback';
+const WEBHOOK_URL = 'https://southamerica-east1-butter-1a8d4.cloudfunctions.net/mpWebhook';
 const STATE_TTL_MS = 10 * 60 * 1000;
 
 // Dados da conta do Mercado Pago (nome, e-mail). Ficam só no servidor: users/{uid} é público para leitura.
@@ -392,6 +395,7 @@ exports.mpCreatePixDonation = onCall({ secrets: [MP_CLIENT_SECRET, MP_TEST_ACCES
     payer: { email: payerEmail, first_name: String(fromUserName).split(' ')[0] },
     application_fee: calc.total,
     external_reference: opId,
+    notification_url: WEBHOOK_URL,
     date_of_expiration: pixExpiry(PIX_MINUTES),
   };
   const resp = await fetch('https://api.mercadopago.com/v1/payments', {
@@ -492,6 +496,7 @@ exports.mpCreatePixLiveTicket = onCall({ secrets: [MP_CLIENT_SECRET, MP_TEST_ACC
     payer: { email: payerEmail, first_name: String(fromUserName).split(' ')[0] },
     application_fee: calc.total,
     external_reference: opId,
+    notification_url: WEBHOOK_URL,
     date_of_expiration: pixExpiry(PIX_MINUTES),
   };
   const resp = await fetch('https://api.mercadopago.com/v1/payments', {
@@ -588,6 +593,80 @@ exports.mpSandboxApprove = onCall(async (request) => {
   if (p.mode !== 'sandbox') throw new HttpsError('failed-precondition', 'Indisponível.');
   await finalizeByKind(p, opId);
   return { status: 'approved' };
+});
+
+// 8) Webhook: o Mercado Pago avisa aqui quando um pagamento muda de situação (mesmo com o site fechado).
+// Confere a assinatura, busca o pagamento no Mercado Pago (nunca confia só no aviso) e confirma de forma idempotente.
+function validSignature(req, secret) {
+  try {
+    const sig = String(req.get('x-signature') || '');
+    const requestId = String(req.get('x-request-id') || '');
+    const parts = Object.fromEntries(sig.split(',').map((kv) => {
+      const i = kv.indexOf('=');
+      return [kv.slice(0, i).trim(), kv.slice(i + 1).trim()];
+    }));
+    if (!parts.ts || !parts.v1) return false;
+    let dataId = String(req.query['data.id'] || req.body?.data?.id || '');
+    if (/^[A-Za-z0-9]+$/.test(dataId)) dataId = dataId.toLowerCase();
+    let manifest = '';
+    if (dataId) manifest += `id:${dataId};`;
+    if (requestId) manifest += `request-id:${requestId};`;
+    manifest += `ts:${parts.ts};`;
+    const expected = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+    const a = Buffer.from(expected);
+    const b = Buffer.from(parts.v1);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch (e) {
+    return false;
+  }
+}
+
+exports.mpWebhook = onRequest({ secrets: [MP_WEBHOOK_SECRET, MP_CLIENT_SECRET, MP_TEST_ACCESS_TOKEN] }, async (req, res) => {
+  if (req.method !== 'POST') { res.status(405).send('method not allowed'); return; }
+  if (!validSignature(req, MP_WEBHOOK_SECRET.value())) {
+    console.error('[mpWebhook] assinatura inválida');
+    res.status(401).send('invalid signature');
+    return;
+  }
+  try {
+    const type = String(req.body?.type || req.query.type || '');
+    const mpId = String(req.query['data.id'] || req.body?.data?.id || '');
+    // Só nos interessa pagamento. Qualquer outro aviso: responde 200 para o Mercado Pago não reenviar.
+    if (type !== 'payment' || !mpId) { res.status(200).send('ignored'); return; }
+
+    const q = await db.collection('mp_payments').where('mpPaymentId', '==', mpId).limit(1).get();
+    if (q.empty) { res.status(200).send('unknown payment'); return; } // aviso de teste do painel ou pagamento que não é nosso
+    const doc = q.docs[0];
+    const opId = doc.id;
+    const p = doc.data();
+    if (p.finalizedAt) { res.status(200).send('already done'); return; }
+
+    const seller = await getSellerAccess(p.toUserId);
+    if (!seller) { res.status(200).send('no seller'); return; }
+    const resp = await fetch(`https://api.mercadopago.com/v1/payments/${mpId}`, {
+      headers: { Authorization: `Bearer ${paymentToken(seller)}` },
+    });
+    const mp = await resp.json();
+    if (!resp.ok) {
+      console.error('[mpWebhook] consulta falhou', resp.status, mp?.message);
+      res.status(500).send('lookup failed'); // 500 faz o Mercado Pago tentar de novo mais tarde
+      return;
+    }
+    if (mp.status === 'approved') {
+      if (Number(mp.transaction_amount) !== Number(p.amount) || String(mp.external_reference) !== opId) {
+        console.error('[mpWebhook] pagamento não confere', opId);
+        res.status(200).send('mismatch');
+        return;
+      }
+      await finalizeByKind(p, opId);
+    } else if (mp.status && mp.status !== p.status) {
+      await doc.ref.update({ status: mp.status });
+    }
+    res.status(200).send('ok');
+  } catch (e) {
+    console.error('[mpWebhook] erro', e);
+    res.status(500).send('error');
+  }
 });
 
 // ---------------------------------------------------------------------------
