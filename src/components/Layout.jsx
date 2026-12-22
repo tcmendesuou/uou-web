@@ -15,10 +15,12 @@ import {
 // ✅ Abas do modo Usuário comum
 const USER_MENU = [
   { path: '/lives', icon: Radio, label: 'Lives' },
-  { path: '/carteira', icon: Wallet, label: 'Carteira' },
   { path: '/notificacoes', icon: Bell, label: 'Notificações' },
   { path: '/perfil', icon: User, label: 'Perfil' },
 ];
+
+// Extrato (histórico de recebimentos): só aparece para quem já é criador, logo depois de Lives
+const EXTRATO_ITEM = { path: '/carteira', icon: Wallet, label: 'Extrato' };
 
 // ✅ Abas do modo Criador de Conteúdo (trocam quando o toggle é ativado)
 const CREATOR_MENU = [
@@ -42,7 +44,7 @@ const COMPANY_MENU = [
 ];
 
 // Páginas do modo Criador: quem ainda não virou criador (users/{uid}.isCreator) é levado de volta às Lives.
-const CREATOR_ONLY_PATHS = ['/postar', '/criar', '/transmitir', '/editor-teste', '/pagamentos'];
+const CREATOR_ONLY_PATHS = ['/postar', '/criar', '/transmitir', '/editor-teste', '/pagamentos', '/carteira'];
 
 const SIDEBAR_COLLAPSED = 84;
 const SIDEBAR_EXPANDED = 260;
@@ -105,7 +107,9 @@ export default function Layout() {
     );
   }, [uid]);
 
-  const menuItems = activeCompany ? COMPANY_MENU : (isCreator ? CREATOR_MENU : USER_MENU);
+  // Modo Usuário: quem é criador (mesmo no modo Usuário) ganha o Extrato; quem não é criador não vê Carteira/Extrato.
+  const userMenu = creatorEnabled ? [USER_MENU[0], EXTRATO_ITEM, ...USER_MENU.slice(1)] : USER_MENU;
+  const menuItems = activeCompany ? COMPANY_MENU : (isCreator ? CREATOR_MENU : userMenu);
 
   const toggleRole = () => {
     const next = !creatorMode;

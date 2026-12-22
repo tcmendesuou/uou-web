@@ -105,20 +105,19 @@ export default function Carteira() {
 
   return (
     <div>
-      <h1 style={styles.title}>Carteira</h1>
+      <h1 style={styles.title}>Extrato</h1>
 
+      {/* Os pagamentos são feitos por Pix e o criador recebe direto na conta dele do Mercado Pago:
+          aqui é só o histórico. (Depositar/Sacar/Transferir do saldo fictício ficam desligados.) */}
       <div style={styles.balanceCard}>
-        <p style={styles.balanceLabel}>Saldo disponível</p>
-        <h2 style={styles.balanceValue}>R$ {wallet.toFixed(2).replace('.', ',')}</h2>
-
-        <div style={styles.actionsRow}>
-          <ActionButton icon={ArrowDownCircle} color="#52fa35" label="Depositar" onClick={() => setDepositOpen(true)} />
-          <ActionButton icon={ArrowUpCircle} color="#A020F0" label="Sacar" onClick={() => setWithdrawOpen(true)} />
-          <ActionButton icon={ArrowLeftRight} color="#00BFFF" label="Transferir" onClick={() => setTransferOpen(true)} />
-        </div>
+        <p style={styles.balanceLabel}>Seus recebimentos</p>
+        <p style={{ margin: '6px 0 0', color: '#c8c8d0', fontSize: 14, lineHeight: 1.5 }}>
+          Doações e entradas de lives são pagas por Pix e caem direto na sua conta do Mercado Pago.
+          Esta tela é apenas o histórico do que você recebeu.
+        </p>
       </div>
 
-      <h2 style={styles.sectionTitle}>Extrato</h2>
+      <h2 style={styles.sectionTitle}>Histórico</h2>
 
       <div style={styles.filtersRow}>
         {FILTERS.map((f) => (
